@@ -8,9 +8,14 @@ _Static_assert(sizeof(BS2MapDraw) == 12, "minimap drawing layout");
 
 int bs2_fly_map_frame(const uint8_t *data, size_t size, const BS2FlyOut *fly,
                       unsigned tick, const uint8_t **commands) {
-    if (!data || !commands || !fly || !tick || !fly->end_tick) return -1;
-    if (tick > fly->end_tick) tick = fly->end_tick;
-    size_t offset = fly->map_offset;
+    if (!fly) return -1;
+    return bs2_field_map_frame(data, size, fly->map_offset, fly->end_tick, tick, commands);
+}
+
+int bs2_field_map_frame(const uint8_t *data, size_t size, size_t offset, unsigned end_tick,
+                        unsigned tick, const uint8_t **commands) {
+    if (!data || !commands || !tick || !end_tick) return -1;
+    if (tick > end_tick) tick = end_tick;
     for (unsigned frame = 1; frame <= tick; ++frame) {
         uint16_t count;
         if (offset > size || size-offset < sizeof(count)) return -1;

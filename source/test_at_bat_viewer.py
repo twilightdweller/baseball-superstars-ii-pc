@@ -71,7 +71,7 @@ def check_art(preset, preview=False):
             filename = 'at-bat-preview.png' if preset == 1 else 'at-bat-preview-left.png'
             rendered.save(build / filename)
 
-def pitch(number, result, score, terminal=False):
+def pitch(number, result, score, terminal=False, bases=""):
     # On the first delivery, the only moving artwork below the scoreboard is the ball.
     region = (185, 140, 285, 285)
     first_delivery = number == 1 and result == 'Called strike'
@@ -85,7 +85,7 @@ def pitch(number, result, score, terminal=False):
             return bounds and bounds[3] - bounds[1] > 10
         wait_for(ball_moved, 'ball moving from the pitcher toward the plate')
     expected = f'BS2 At-Bat | Pitch {number} | {result} | {score} | ' + ('Complete' if terminal else 'Ready')
-    wait_for(lambda: title() == expected, expected)
+    wait_for(lambda: title() == expected + bases, expected + bases)
 
 def swing_contact(preset, score="Balls 0, Strikes 0, Outs 0"):
     # The first curve's judge tick is 15. Send synchronously so message-queue
@@ -155,9 +155,16 @@ try:
     for _ in range(6):
         key(0x27)
     for i in range(1, 5):
-        pitch(i, 'Ball' if i < 4 else 'Walk', f'Balls {i}, Strikes 0, Outs 0', i == 4)
+        pitch(i, 'Ball' if i < 4 else 'Walk', f'Balls {i}, Strikes 0, Outs 0', i == 4,
+              ' | On first: Ara' if i == 4 else '')
     key(0x20)
-    wait_for(lambda: 'Pitch 0 | Ready' in title(), 'fresh count after walk')
+    wait_for(lambda: 'Pitch 0 | Ready | Balls 0, Strikes 0, Outs 0 | Ready | Slot 2: Medica | On first: Ara' in title(),
+             'fresh count with Ara on first after a walk')
+    # Return to Ara for the original swing and artwork comparisons.
+    key(ord('T'))
+    key(0x26)
+    key(ord('T'))
+    wait_for(lambda: 'Pitch 0 | Ready' in title() and 'On first' not in title(), 'empty bases for swing test')
     swing_contact(1)
     for _ in range(6):
         key(0x27)
@@ -298,6 +305,32 @@ try:
     key(0x1b)
     assert viewer.wait(timeout=5) == 0
     print('PASS: The same grounder with two outs went directly to first and retired the side.')
+    viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '1184'], startupinfo=startup)
+    hwnd = wait_for(window, 'forced walk test')
+    assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+    ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+    ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+    wait_for(lambda: 'Safe at first' in title() and 'Complete' in title(), 'single before walk')
+    key(0x20)
+    wait_for(lambda: 'Slot 2: Medica | On first: Ara' in title(), 'Medica batting after single')
+    for _ in range(6):
+        key(0x27)
+    for i in range(1, 4):
+        pitch(i, 'Ball', f'Balls {i}, Strikes 0, Outs 0', bases=' | On first: Ara')
+    key(0x20)
+    region = (121, 115, 359, 302)
+    wait_for(lambda: 'Pitch 4 | Walk' in title() and capture(hwnd).getpixel((5, 120))[:3] == (0, 0, 0),
+             'walk minimap')
+    initial = capture(hwnd).crop(region)
+    wait_for(lambda: ImageChops.difference(initial, capture(hwnd).crop(region)).getbbox(), 'walk animation')
+    occupied = ' | On first: Medica | On second: Ara'
+    wait_for(lambda: 'Walk | Balls 4, Strikes 0, Outs 0 | Complete' + occupied in title(), 'both runners safe')
+    key(0x20)
+    wait_for(lambda: 'Balls 0, Strikes 0, Outs 0 | Ready | Slot 3: Ara' + occupied in title(), 'next batter')
+    pitch(1, 'Called strike', 'Balls 0, Strikes 1, Outs 0', bases=occupied)
+    key(0x1b)
+    assert viewer.wait(timeout=5) == 0
+    print('PASS: A single and walk advanced Ara to second and kept Medica on first through the next pitch.')
     # Seed 22 selects a normal foul on the first timed swing of this matchup.
     viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '22'], startupinfo=startup)
     hwnd = wait_for(window, 'foul test window')

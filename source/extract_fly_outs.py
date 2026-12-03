@@ -145,13 +145,8 @@ def begin_play(archive, group, order, batter, outs, seed, slot, count):
     return arm, ball
 
 
-def advance_batter_on_first(arm):
+def advance_reserved_batter(arm):
     cpu = arm.cpu
-    runner = arm.word(RUNNERS)
-    def first():
-        return arm.call(0xc8528, RUNNER_MGR, 1, 1)
-
-    assert first() == runner
     slot = cpu.mem_read(ATT_ENTRY+0x32, 1)[0]
     expected_slot = cpu.mem_read(ATT_ENTRY+0x297, 1)[0]
     # UpdatePlayer checks the batting team's own pitcher as well as the
@@ -161,10 +156,18 @@ def advance_batter_on_first(arm):
     arm.put(0x1eb8e8, 0x614000)
     arm.call(0xcc67c, ATT_ENTRY, 1)
     assert cpu.mem_read(ATT_ENTRY+0x32, 1)[0] == expected_slot == (slot+1) % 9
-    assert cpu.mem_read(ATT_ENTRY+0x295, 1)[0] == 0 and first() == runner
+    assert cpu.mem_read(ATT_ENTRY+0x295, 1)[0] == 0
     arm.call(0xd7ed4, PLAY)
     assert bytes(cpu.mem_read(PLAY+4, 2)) == bytes(2)
 
+    return expected_slot
+
+
+def advance_batter_on_first(arm):
+    runner = arm.call(0xc8528, RUNNER_MGR, 1, 1)
+    assert runner == arm.word(RUNNERS)
+    expected_slot = advance_reserved_batter(arm)
+    assert runner == arm.call(0xc8528, RUNNER_MGR, 1, 1)
     return runner, expected_slot
 
 

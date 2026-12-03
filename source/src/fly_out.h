@@ -16,6 +16,8 @@ typedef struct {
     uint16_t rgb565;
 } BS2MapDraw;
 
+int bs2_field_map_frame(const uint8_t *data, size_t size, size_t offset, unsigned end_tick,
+                        unsigned tick, const uint8_t **commands);
 int bs2_fly_map_frame(const uint8_t *data, size_t size, const BS2FlyOut *fly,
                       unsigned tick, const uint8_t **commands);
 int bs2_find_fly_out(const uint8_t *data, size_t size, int group, unsigned order,

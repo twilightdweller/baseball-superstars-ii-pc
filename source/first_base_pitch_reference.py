@@ -7,11 +7,8 @@ from extract_batted_flight import DEFENSE, GAME, PATTERNS, PLAY, SCREEN
 from extract_fly_outs import ATT_ENTRY, RUNNER_MGR, STATS, advance_batter_on_first
 
 
-def original_first_pitch(arm, safe, *, outside, result, next_ground_seed=None):
-    if not safe:
-        return
+def prepare_pitch_judge(arm):
     cpu = arm.cpu
-    runner, expected_slot = advance_batter_on_first(arm)
     pitch, engine, batter, misc = 0x610000, 0x611000, 0x612000, 0x613000
     for address, value in (
         (GAME+0x1f0, engine), (engine+8, PLAY), (GAME+0x28c, batter), (GAME+0x214, STATS),
@@ -27,14 +24,28 @@ def original_first_pitch(arm, safe, *, outside, result, next_ground_seed=None):
         cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
     for pc in (0x8842c, 0x17db48, 0x1b1324, 0x1b12f4):
         arm.hook(pc, presentation)
-    preset = 1 if cpu.mem_read(ATT_ENTRY+0xe+expected_slot, 1)[0] else 2
+
+
+def judge_sample(arm, outside):
+    cpu = arm.cpu
+    slot = cpu.mem_read(ATT_ENTRY+0x32, 1)[0]
+    preset = 1 if cpu.mem_read(ATT_ENTRY+0xe+slot, 1)[0] else 2
     arm.call(0x95998, SCREEN, preset)
     sample = struct.pack('<3i', (40 if outside else 0)*262144, -11*262144, -990*262144)
-    cpu.mem_write(misc+0x800, sample)
+    cpu.mem_write(arm.word(arm.word(0x1fbad8)+0x88), sample)
     arm.call(0x169f2c, GAME)
+    return dict(preset=preset, sample=sample, call=cpu.mem_read(PLAY+0xb, 1)[0],
+                  counts=bytes(cpu.mem_read(PLAY+4, 3)), slot=slot)
+
+
+def original_first_pitch(arm, safe, *, outside, result, next_ground_seed=None):
+    if not safe:
+        return
+    runner, expected_slot = advance_batter_on_first(arm)
+    prepare_pitch_judge(arm)
+    result.update(judge_sample(arm, outside))
+    assert result['slot'] == expected_slot
     assert arm.call(0xc8528, RUNNER_MGR, 1, 1) == runner and arm.call(0xc8614, RUNNER_MGR) == 1
-    result.update(preset=preset, sample=sample, call=cpu.mem_read(PLAY+0xb, 1)[0],
-                  counts=bytes(cpu.mem_read(PLAY+4, 3)), slot=expected_slot)
     if next_ground_seed is not None:
         trace_next_grounder(arm, runner, next_ground_seed)
 

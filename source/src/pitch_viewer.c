@@ -9,6 +9,7 @@
 #include "pitch_rules.h"
 #include "batted_flight.h"
 #include "force_play.h"
+#include "walk.h"
 #include "ball_motion.h"
 #include <string.h>
 #include <stdlib.h>
@@ -19,7 +20,7 @@ static int selected=0,preset=1,frames=0,ready=0;
 static DWORD started;
 static BS2AtBat at_bat;
 static BS2StrikeZone zone;
-enum PitchPhase { AIM, DELIVERY, JUDGMENT, COMPLETE, BATTED, CONTACT, FOUL, FIELDING, FIELD_COMPLETE };
+enum PitchPhase { AIM, DELIVERY, JUDGMENT, COMPLETE, BATTED, CONTACT, FOUL, FIELDING, FIELD_COMPLETE, WALKING, WALK_COMPLETE };
 static enum PitchPhase phase;
 static int taking, aim, pitch_number, last_call;
 static DWORD judge_started, swing_started, contact_started;
@@ -36,6 +37,10 @@ static BS2GroundDefense ground_defense;
 static const uint8_t *ground_data;
 static size_t ground_size;
 static int is_ground, is_force;
+static BS2WalkPlay walk_play;
+static BS2Walk walk;
+static const uint8_t *walk_data;
+static size_t walk_size;
 static BS2ForcePlay force_play;
 static BS2ForceDefense force_defense;
 static const uint8_t *force_data;
@@ -83,7 +88,7 @@ static void replay(void){
  frames=r->frames+3;started=GetTickCount();
 }
 static void take_or_restart(void) {
- if(phase==FIELD_COMPLETE || (phase==COMPLETE && last_call==5)){
+ if(phase==WALK_COMPLETE || phase==FIELD_COMPLETE || (phase==COMPLETE && last_call==5)){
   if(at_bat.play[6]<3 && bs2_begin_next_batter(&at_bat)==0){
    advanced_lineup=1;
    preset=at_bat.batting_slot%2 ? 3-first_preset : first_preset;
@@ -107,10 +112,18 @@ static void swing(void) {
  swing_frame=(int)tick; swing_started=now;
 }
 
-static const char *first_base_runner(void) {
- if(!at_bat.first_base_slot || at_bat.play[6]==3)return NULL;
- int runner_preset=(at_bat.first_base_slot-1)%2 ? 3-first_preset : first_preset;
- return runner_preset==1?"Ara":"Medica";
+static int slot_preset(unsigned slot) {
+ return (slot-1)%2 ? 3-first_preset : first_preset;
+}
+
+static void describe_bases(char *out, size_t size, const char *separator) {
+ size_t used=strlen(out);
+ if(at_bat.play[6]==3)return;
+ if(at_bat.first_base_slot)
+  snprintf(out+used,size-used,"%sOn first: %s",separator,slot_preset(at_bat.first_base_slot)==1?"Ara":"Medica");
+ used=strlen(out);
+ if(at_bat.second_base_slot)
+  snprintf(out+used,size-used,"%sOn second: %s",separator,slot_preset(at_bat.second_base_slot)==1?"Ara":"Medica");
 }
 
 static const char *pitch_result(void) {
@@ -147,8 +160,9 @@ static void update_appearance(void) {
    }
    is_ground=contact_pattern>=3 && contact_pattern<=5;
    is_force=0;
-   if(at_bat.first_base_slot){
-    int lead_preset=(at_bat.first_base_slot-1)%2 ? 3-first_preset : first_preset;
+   if(at_bat.second_base_slot)have_field=0;
+   else if(at_bat.first_base_slot){
+    int lead_preset=slot_preset(at_bat.first_base_slot);
     have_field=bs2_find_force_play(force_data,force_size,contact_pattern,order,preset==1,
                                   lead_preset==1,&at_bat,&force_play);
     if(have_field==1){
@@ -184,7 +198,7 @@ static void update_appearance(void) {
    at_bat.play[0xb]=at_bat.play[0x1e]=at_bat.play[0x1f]=0;
    field_started=contact_started+flight.count*20u;phase=FIELDING;
   }
-  else if(!at_bat.first_base_slot && flight.untouched_foul){
+  else if(!at_bat.first_base_slot && !at_bat.second_base_slot && flight.untouched_foul){
    at_bat.play[0x1c]=1;
    bs2_increment_strike_to_two(at_bat.play); /* EndOfDefense, 0x16cb58. */
    phase=FOUL;
@@ -202,7 +216,17 @@ static void update_appearance(void) {
  if(phase==JUDGMENT){
   int state=bs2_taken_pitch_next_state(&at_bat,(now-judge_started)/20u,flow_effect,NULL);
   if(state<0){ready=0;phase=AIM;}
+  else if(state==24 && last_call==3 && !at_bat.second_base_slot){
+   int lead=at_bat.first_base_slot?(slot_preset(at_bat.first_base_slot)==1)+1:0;
+   if(bs2_find_walk(walk_data,walk_size,preset==1,lead,&walk_play)<0){ready=0;phase=AIM;return;}
+   walk=(BS2Walk){0};field_started=judge_started+31u*20u;phase=WALKING;
+  }
   else if(state>0)phase=at_bat.batter_reserved?COMPLETE:AIM;
+ }
+ if(phase==WALKING){
+  int next=bs2_step_walk(&at_bat,&walk,&walk_play,(now-field_started)/20u+1);
+  if(next<0){ready=0;phase=AIM;}
+  else if(next)phase=WALK_COMPLETE;
  }
 }
 
@@ -215,7 +239,7 @@ static void describe_contact(char *text, size_t size) {
 static void update_title(HWND window) {
  char title[180], detail[64]="";
  if(!taking){SetWindowTextA(window,"BS2 Pitch Motion");return;}
- if(phase==CONTACT && at_bat.first_base_slot)snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
+ if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot))snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
  else if(phase==CONTACT)describe_contact(detail,sizeof(detail));
  if(phase==FIELD_COMPLETE){
   const char *play=is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
@@ -229,12 +253,8 @@ static void update_title(HWND window) {
  snprintf(title,sizeof(title),"BS2 At-Bat | Pitch %d | %s | Balls %u, Strikes %u, Outs %u%s%s%s",
           pitch_number,pitch_result(),
           (unsigned)at_bat.play[5],(unsigned)at_bat.play[4],(unsigned)at_bat.play[6],
-          (phase==COMPLETE || phase==FIELD_COMPLETE)?" | Complete":(phase==AIM || phase==FOUL)?" | Ready":"",detail[0]?" | ":"",detail);
- const char *runner=first_base_runner();
- if(runner){
-  size_t used=strlen(title);
-  snprintf(title+used,sizeof(title)-used," | On first: %s",runner);
- }
+          (phase==WALK_COMPLETE || phase==COMPLETE || phase==FIELD_COMPLETE)?" | Complete":(phase==AIM || phase==FOUL)?" | Ready":"",detail[0]?" | ":"",detail);
+ describe_bases(title,sizeof(title)," | ");
  SetWindowTextA(window,title);
 }
 static void label(int x,int y,const char *s,COLORREF color){
@@ -246,7 +266,10 @@ static void draw_defense_map(unsigned tick) {
  const uint8_t *map_data=is_ground?ground_data:fly_data;
  size_t map_size=is_ground?ground_size:fly_size;
  if(is_force){map_data=force_data;map_size=force_size;}
- int count=bs2_fly_map_frame(map_data,map_size,&field,tick,&commands);
+ int count;
+ if(phase==WALKING || phase==WALK_COMPLETE)
+  count=bs2_field_map_frame(walk_data,walk_size,walk_play.map_offset,walk_play.end_tick,tick,&commands);
+ else count=bs2_fly_map_frame(map_data,map_size,&field,tick,&commands);
  RECT screen={0,0,480,320};
  FillRect(canvas,&screen,(HBRUSH)GetStockObject(BLACK_BRUSH));
  if(count<0)return;
@@ -319,15 +342,14 @@ static void render(void){
   }
  }
  if(taking){
-  if(phase==FIELDING || phase==FIELD_COMPLETE)draw_defense_map((GetTickCount()-field_started)/20u+1);
+  if(phase==WALKING || phase==WALK_COMPLETE || phase==FIELDING || phase==FIELD_COMPLETE)draw_defense_map((GetTickCount()-field_started)/20u+1);
   char info[180];
-  const char *runner=first_base_runner();
-  snprintf(info,sizeof(info),"Pitch %d    Balls %u    Strikes %u    Outs %u%s%s",pitch_number,
-           (unsigned)at_bat.play[5],(unsigned)at_bat.play[4],(unsigned)at_bat.play[6],
-           runner?"    On first: ":"",runner?runner:"");
+  snprintf(info,sizeof(info),"Pitch %d   Balls %u   Strikes %u   Outs %u",pitch_number,
+           (unsigned)at_bat.play[5],(unsigned)at_bat.play[4],(unsigned)at_bat.play[6]);
+  describe_bases(info,sizeof(info),"  ");
   label(12,8,info,RGB(235,241,246));
   snprintf(info,sizeof(info),"%s    Target offset %+d",pitch_result(),aim);
-  if(phase==CONTACT && at_bat.first_base_slot)snprintf(info,sizeof(info),"Occupied-base play unresolved");
+  if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot))snprintf(info,sizeof(info),"Occupied-base play unresolved");
   else if(phase==CONTACT)describe_contact(info,sizeof(info));
   label(12,28,info,RGB(255,205,105));
   if(phase==FIELDING || phase==FIELD_COMPLETE){
@@ -353,6 +375,8 @@ static void render(void){
    }else snprintf(info,sizeof(info),"%s%s",fielders[field.fielder],tick>=field.catch_tick?" caught the fly ball.":" tracking the ball.");
    label(12,48,info,RGB(212,223,233));
    if(phase==FIELD_COMPLETE)label(12,84,at_bat.play[6]==3?"Side retired. Space: restart practice":"Space: next batter",RGB(235,241,246));
+  }else if(phase==WALKING || phase==WALK_COMPLETE){
+   label(12,48,phase==WALK_COMPLETE?"Space: next batter":"Ball four. Runners advancing.",RGB(212,223,233));
   }else if(phase==AIM && advanced_lineup){
    snprintf(info,sizeof(info),"Batting %u: %s    Space: pitch",(unsigned)at_bat.batting_slot+1,preset==1?"Ara":"Medica");
    label(12,48,info,RGB(212,223,233));
@@ -361,7 +385,7 @@ static void render(void){
     snprintf(info,sizeof(info),"Side retired. Space: restart practice");
    else if(last_call==5)
     snprintf(info,sizeof(info),"Space: next batter (slot %u)",(unsigned)at_bat.reserved_slot+1);
-   else snprintf(info,sizeof(info),"Lineup slot %u reserved. Space: new at-bat",(unsigned)at_bat.reserved_slot+1);
+   else snprintf(info,sizeof(info),"Walk with second occupied. Space: restart practice");
    label(12,48,info,RGB(212,223,233));
   }else if(phase==BATTED)label(12,48,"Ball in play",RGB(212,223,233));
   else if(phase==CONTACT)label(12,48,"Contact. Space: new at-bat",RGB(212,223,233));
@@ -418,6 +442,11 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   force_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
   force_size=SizeofResource(instance,raw);
   if(!force_data || !force_size)return -1;
+  raw=FindResourceA(instance,MAKEINTRESOURCEA(110),MAKEINTRESOURCEA(10));
+  if(!raw)return -1;
+  walk_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
+  walk_size=SizeofResource(instance,raw);
+  if(!walk_data || !walk_size)return -1;
   art_dc=CreateCompatibleDC(canvas);
   fields[0]=load_art(instance,FIELD_RIGHT);
   fields[1]=load_art(instance,FIELD_LEFT);
