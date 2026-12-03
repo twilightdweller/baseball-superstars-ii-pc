@@ -8,7 +8,7 @@ int bs2_find_force_play(const uint8_t *data, size_t size, int group, unsigned or
                         int batter, int lead_batter, const BS2AtBat *ab, BS2ForcePlay *result) {
     uint32_t count;
     if (!data || size < 8 || memcmp(data, "DPL1", 4) || !ab || !result) return -1;
-    if (!ab->first_base_slot || ab->second_base_slot || ab->first_base_slot > 9 || ab->batting_slot != ab->first_base_slot%9)
+    if (!ab->first_base_slot || ab->second_base_slot || ab->third_base_slot || ab->first_base_slot > 9 || ab->batting_slot != ab->first_base_slot%9)
         return 0;
     memcpy(&count, data+4, 4);
     if (count > (size-8)/sizeof(*result)) return -1;
@@ -52,7 +52,7 @@ int bs2_step_force_play(BS2AtBat *ab, BS2ForceDefense *d, const BS2ForcePlay *p,
     unsigned catch_count = relay ? 3u : 2u;
     const unsigned catches[3] = {p->field.catch_tick, relay ? p->second_tick : p->field.out_tick, p->field.out_tick};
     if (d->tick == 0) {
-        if (!ab->first_base_slot || ab->second_base_slot || ab->batting_slot != ab->first_base_slot%9 ||
+        if (!ab->first_base_slot || ab->second_base_slot || ab->third_base_slot || ab->batting_slot != ab->first_base_slot%9 ||
             routes[0].speed <= 0 || routes[1].speed <= 0) return -1;
         d->lead = routes[0].runner.position;
         d->batter = routes[1].runner.position;

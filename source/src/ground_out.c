@@ -83,7 +83,7 @@ int bs2_step_ground_play(BS2AtBat *ab, BS2GroundDefense *defense, const BS2Groun
         if (recorded_call != 6 && recorded_call != 13) return -1;
         run_offset += sizeof(recorded_call);
     } else if (memcmp(data, "GRO3", 4)) return -1;
-    if (ab->second_base_slot || (ab->first_base_slot && (!defense->runner_ticks || ab->first_base_slot != ab->batting_slot+1)))
+    if (ab->second_base_slot || ab->third_base_slot || (ab->first_base_slot && (!defense->runner_ticks || ab->first_base_slot != ab->batting_slot+1)))
         return -1;
     BS2BaseRun run;
     if (size-run_offset < sizeof(run) || !field->out_tick) return -1;

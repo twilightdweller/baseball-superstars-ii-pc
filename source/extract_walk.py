@@ -1,4 +1,5 @@
 """Recover ordinary walk routes and defensive minimaps from a live runner manager."""
+from itertools import product
 from pathlib import Path
 import struct
 import sys
@@ -6,12 +7,12 @@ import zipfile
 
 from unicorn import UC_HOOK_CODE
 
-from extract_batted_flight import DEFENSE, PLAY
-from extract_fly_outs import (ATT_ENTRY, FLOW, RUNNERS, RUNNER_MGR, advance_reserved_batter,
+from extract_batted_flight import DEFENSE, GAME, PLAY
+from extract_fly_outs import (ATT_ENTRY, DEF_ENTRY, FLOW, RUNNERS, RUNNER_MGR, STATS, advance_reserved_batter,
                               defense, minimap)
 from first_base_pitch_reference import judge_sample, prepare_pitch_judge
 
-# Six entries indexed by batter (0/1) and lead (empty/Medica/Ara).
+# Index by runner count, then one bit per player from the batter to the lead runner.
 HEADER = struct.Struct('<4BI')
 ROUTE = struct.Struct('<7i')
 
@@ -39,15 +40,21 @@ def take_four(arm):
 
 
 def walk(arm, map_frame):
-    lead, second, third = bases(arm)
-    assert not second and not third
+    occupied = bases(arm)
+    runners = [obj for obj in occupied if obj]
+    assert occupied == tuple(runners) + (0,)*(3-len(runners))
     slot = arm.cpu.mem_read(ATT_ENTRY+0x32, 1)[0]
     outs = arm.cpu.mem_read(PLAY+6, 1)[0]
-    scores = bytes(arm.cpu.mem_read(PLAY+0x142, 2))
+    scores = tuple(arm.cpu.mem_read(PLAY+0x142, 2))
+    if len(runners) == 3:
+        # Scoring looks up the defending pitcher in the statistics handler.
+        arm.put(STATS+12, ATT_ENTRY)
+        arm.put(STATS+16, DEF_ENTRY)
+        arm.put(GAME+0x208, DEF_ENTRY)
     take_four(arm)
     arm.call(0xad114, DEFENSE)
-    batter = arm.word(RUNNERS + (4 if lead else 0))
-    movers = [batter, lead] if lead else [batter]
+    batter = arm.word(RUNNERS + 4*len(runners))
+    movers = [batter, *runners]
     routes = [None]*len(movers)
     frames = []
 
@@ -66,49 +73,59 @@ def walk(arm, map_frame):
         for tick in range(1, 201):
             ended = arm.call(0xad5b4, DEFENSE)
             occupied = bases(arm)
-            assert occupied[0] in (lead, batter, 0) and occupied[1] in (lead, 0) and not occupied[2]
-            assert bytes(arm.cpu.mem_read(PLAY+0x142, 2)) == scores and arm.cpu.mem_read(PLAY+6, 1)[0] == outs
-            assert arm.cpu.mem_read(PLAY+0xb, 1)[0] == 3
+            assert arm.cpu.mem_read(PLAY+6, 1)[0] == outs and arm.cpu.mem_read(PLAY+0xb, 1)[0] == 3
             positions = [bytes(arm.cpu.mem_read(obj+0x20, 12)) for obj in movers]
-            frames.append((occupied, positions, map_frame()))
+            if ended and len(movers) == 4:
+                # Defense compacts the three surviving runners into objects 0..2.
+                # Keep the pre-compaction identities for per-player comparisons.
+                assert occupied == tuple(movers[1:])
+                assert positions[1:] == frames[-1][1][:3]
+                positions = positions[1:] + [frames[-1][1][3]]
+                occupied = tuple(movers[:3])
+            score = bytes(arm.cpu.mem_read(PLAY+0x142, 2))
+            inning_runs = arm.cpu.mem_read(PLAY+0x130, 1)[0]
+            frames.append((occupied, positions, map_frame(), score, inning_runs))
             if ended:
                 break
         else:
             raise RuntimeError('Walk defense failed to release the next batter')
     finally:
         arm.cpu.hook_del(handle)
-    assert occupied == (batter, lead, 0) and arm.call(0xc8614, RUNNER_MGR) == len(movers)
+    assert occupied == tuple((movers+[0, 0])[:3])
+    assert arm.call(0xc8614, RUNNER_MGR) == min(3, len(movers))
+    assert tuple(score) == (scores[0]+int(len(movers) == 4), scores[1])
     assert arm.word(DEFENSE+0x18) == 14
     assert bytes(arm.cpu.mem_read(ATT_ENTRY+0x295, 3))[::2] == bytes((1, (slot+1)%9))
     return movers, routes, frames
 
 
 def extract(apk, destination):
-    records = []
+    records = {}
     with zipfile.ZipFile(apk) as archive:
-        for batter in (0, 1):
-            for lead in (None, 0, 1):
-                lineup = [batter]*9
-                if lead is not None:
-                    lineup[0] = lead
-                arm = setup_walk(archive, lineup, 0, 0)
-                draw = minimap(arm)
-                if lead is not None:
-                    walk(arm, draw)
-                    advance_reserved_batter(arm)
+        for lineup in product(range(2), repeat=4):
+            arm = setup_walk(archive, list(lineup)+[0]*5, 0, 0)
+            draw = minimap(arm)
+            players = 0
+            for slot, batter in enumerate(lineup):
+                players = 2*players + batter
                 _, routes, frames = walk(arm, draw)
-                records.append((routes, frames))
-    output = bytearray(b'WLK1' + bytes(6*(HEADER.size+2*ROUTE.size)))
-    for i, (routes, frames) in enumerate(records):
-        offset = 4+i*(HEADER.size+2*ROUTE.size)
-        HEADER.pack_into(output, offset, i//3, i%3, len(frames), 0, len(output))
+                key = (slot+1, players)
+                record = (routes, len(frames), b''.join(frame[2] for frame in frames))
+                assert records.setdefault(key, record) == record
+                advance_reserved_batter(arm)
+    assert len(records) == 30
+    width = HEADER.size+4*ROUTE.size
+    output = bytearray(b'WLK2' + bytes(len(records)*width))
+    for i, ((count, players), (routes, duration, commands)) in enumerate(sorted(records.items())):
+        offset = 4+i*width
+        HEADER.pack_into(output, offset, count, players, duration, 0, len(output))
         for j, route in enumerate(routes):
             ROUTE.pack_into(output, offset+HEADER.size+j*ROUTE.size, *route)
-        output.extend(b''.join(frame[2] for frame in frames))
+        output.extend(commands)
     temp = destination.with_suffix('.tmp')
     temp.write_bytes(output)
     temp.replace(destination)
-    print('Six original walk routes and minimaps for both batters, with bases empty or a runner on first.')
+    print('30 walk matchups from empty bases through bases loaded, with original routes and minimaps.')
 
 
 if __name__ == '__main__':

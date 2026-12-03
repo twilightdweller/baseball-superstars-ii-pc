@@ -331,6 +331,29 @@ try:
     key(0x1b)
     assert viewer.wait(timeout=5) == 0
     print('PASS: A single and walk advanced Ara to second and kept Medica on first through the next pitch.')
+    viewer = subprocess.Popen([sys.argv[1], '--at-bat'], startupinfo=startup)
+    hwnd = wait_for(window, 'bases-loaded walks')
+    assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+    occupied = ''
+    runners = []
+    for slot, name in enumerate(('Ara', 'Medica', 'Ara', 'Medica', 'Ara'), 1):
+        for _ in range(6):
+            key(0x27)
+        for i in range(1, 4):
+            pitch(i, 'Ball', f'Balls {i}, Strikes 0, Outs 0', bases=occupied)
+        runners = [name, *runners[:2]]
+        occupied = ''.join(f' | On {base}: {player}' for base, player in zip(('first', 'second', 'third'), runners))
+        if slot > 3:
+            occupied += f' | Score {slot-3}-0'
+        pitch(4, 'Walk', 'Balls 4, Strikes 0, Outs 0', True, occupied)
+        key(0x20)
+        next_name = 'Medica' if name == 'Ara' else 'Ara'
+        expected = f'Balls 0, Strikes 0, Outs 0 | Ready | Slot {slot+1}: {next_name}' + occupied
+        wait_for(lambda: expected in title(), expected)
+    pitch(1, 'Called strike', 'Balls 0, Strikes 1, Outs 0', bases=occupied)
+    key(0x1b)
+    assert viewer.wait(timeout=5) == 0
+    print('PASS: Five walks produced two runs, bases loaded and a called strike for the sixth batter.')
     # Seed 22 selects a normal foul on the first timed swing of this matchup.
     viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '22'], startupinfo=startup)
     hwnd = wait_for(window, 'foul test window')

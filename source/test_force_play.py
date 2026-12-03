@@ -10,7 +10,8 @@ from extract_force_play import QUERY, force_play
 
 class AtBat(C.Structure):
     _fields_ = [('play', C.c_uint8*0x180), ('slot', C.c_uint8), ('reserved', C.c_uint8),
-                ('next_slot', C.c_uint8), ('action', C.c_uint8), ('first', C.c_uint8), ('second', C.c_uint8)]
+                ('next_slot', C.c_uint8), ('action', C.c_uint8), ('first', C.c_uint8), ('second', C.c_uint8),
+                ('third', C.c_uint8)]
 
 
 class Field(C.Structure):

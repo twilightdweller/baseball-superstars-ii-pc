@@ -117,13 +117,14 @@ static int slot_preset(unsigned slot) {
 }
 
 static void describe_bases(char *out, size_t size, const char *separator) {
- size_t used=strlen(out);
  if(at_bat.play[6]==3)return;
- if(at_bat.first_base_slot)
-  snprintf(out+used,size-used,"%sOn first: %s",separator,slot_preset(at_bat.first_base_slot)==1?"Ara":"Medica");
- used=strlen(out);
- if(at_bat.second_base_slot)
-  snprintf(out+used,size-used,"%sOn second: %s",separator,slot_preset(at_bat.second_base_slot)==1?"Ara":"Medica");
+ const char *names[]={"first","second","third"};
+ unsigned slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
+ for(unsigned i=0;i<3;++i){
+  if(!slots[i])continue;
+  size_t used=strlen(out);
+  snprintf(out+used,size-used,"%sOn %s: %s",used?separator:"",names[i],slot_preset(slots[i])==1?"Ara":"Medica");
+ }
 }
 
 static const char *pitch_result(void) {
@@ -160,7 +161,7 @@ static void update_appearance(void) {
    }
    is_ground=contact_pattern>=3 && contact_pattern<=5;
    is_force=0;
-   if(at_bat.second_base_slot)have_field=0;
+   if(at_bat.second_base_slot || at_bat.third_base_slot)have_field=0;
    else if(at_bat.first_base_slot){
     int lead_preset=slot_preset(at_bat.first_base_slot);
     have_field=bs2_find_force_play(force_data,force_size,contact_pattern,order,preset==1,
@@ -198,7 +199,7 @@ static void update_appearance(void) {
    at_bat.play[0xb]=at_bat.play[0x1e]=at_bat.play[0x1f]=0;
    field_started=contact_started+flight.count*20u;phase=FIELDING;
   }
-  else if(!at_bat.first_base_slot && !at_bat.second_base_slot && flight.untouched_foul){
+  else if(!at_bat.first_base_slot && !at_bat.second_base_slot && !at_bat.third_base_slot && flight.untouched_foul){
    at_bat.play[0x1c]=1;
    bs2_increment_strike_to_two(at_bat.play); /* EndOfDefense, 0x16cb58. */
    phase=FOUL;
@@ -216,9 +217,14 @@ static void update_appearance(void) {
  if(phase==JUDGMENT){
   int state=bs2_taken_pitch_next_state(&at_bat,(now-judge_started)/20u,flow_effect,NULL);
   if(state<0){ready=0;phase=AIM;}
-  else if(state==24 && last_call==3 && !at_bat.second_base_slot){
-   int lead=at_bat.first_base_slot?(slot_preset(at_bat.first_base_slot)==1)+1:0;
-   if(bs2_find_walk(walk_data,walk_size,preset==1,lead,&walk_play)<0){ready=0;phase=AIM;return;}
+  else if(state==24 && last_call==3){
+   unsigned slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
+   unsigned count=1,players=preset==1;
+   for(unsigned i=0;i<3 && slots[i];++i){
+    if(slot_preset(slots[i])==1)players|=1u<<count;
+    ++count;
+   }
+   if(bs2_find_walk(walk_data,walk_size,count,players,&walk_play)<0){ready=0;phase=AIM;return;}
    walk=(BS2Walk){0};field_started=judge_started+31u*20u;phase=WALKING;
   }
   else if(state>0)phase=at_bat.batter_reserved?COMPLETE:AIM;
@@ -239,7 +245,7 @@ static void describe_contact(char *text, size_t size) {
 static void update_title(HWND window) {
  char title[180], detail[64]="";
  if(!taking){SetWindowTextA(window,"BS2 Pitch Motion");return;}
- if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot))snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
+ if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot || at_bat.third_base_slot))snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
  else if(phase==CONTACT)describe_contact(detail,sizeof(detail));
  if(phase==FIELD_COMPLETE){
   const char *play=is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
@@ -255,6 +261,10 @@ static void update_title(HWND window) {
           (unsigned)at_bat.play[5],(unsigned)at_bat.play[4],(unsigned)at_bat.play[6],
           (phase==WALK_COMPLETE || phase==COMPLETE || phase==FIELD_COMPLETE)?" | Complete":(phase==AIM || phase==FOUL)?" | Ready":"",detail[0]?" | ":"",detail);
  describe_bases(title,sizeof(title)," | ");
+ if(at_bat.play[0x142] || at_bat.play[0x143]){
+  size_t used=strlen(title);
+  snprintf(title+used,sizeof(title)-used," | Score %u-%u",(unsigned)at_bat.play[0x142],(unsigned)at_bat.play[0x143]);
+ }
  SetWindowTextA(window,title);
 }
 static void label(int x,int y,const char *s,COLORREF color){
@@ -346,10 +356,14 @@ static void render(void){
   char info[180];
   snprintf(info,sizeof(info),"Pitch %d   Balls %u   Strikes %u   Outs %u",pitch_number,
            (unsigned)at_bat.play[5],(unsigned)at_bat.play[4],(unsigned)at_bat.play[6]);
-  describe_bases(info,sizeof(info),"  ");
+  size_t used=strlen(info);
+  snprintf(info+used,sizeof(info)-used,"     Score %u-%u",(unsigned)at_bat.play[0x142],(unsigned)at_bat.play[0x143]);
+  char runners[120]="";
+  describe_bases(runners,sizeof(runners),"    ");
+  if(runners[0])label(12,84,runners,RGB(235,241,246));
   label(12,8,info,RGB(235,241,246));
   snprintf(info,sizeof(info),"%s    Target offset %+d",pitch_result(),aim);
-  if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot))snprintf(info,sizeof(info),"Occupied-base play unresolved");
+  if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot || at_bat.third_base_slot))snprintf(info,sizeof(info),"Occupied-base play unresolved");
   else if(phase==CONTACT)describe_contact(info,sizeof(info));
   label(12,28,info,RGB(255,205,105));
   if(phase==FIELDING || phase==FIELD_COMPLETE){
@@ -374,7 +388,7 @@ static void render(void){
       ground_defense.pickup_tick?"fielded":"tracking");
    }else snprintf(info,sizeof(info),"%s%s",fielders[field.fielder],tick>=field.catch_tick?" caught the fly ball.":" tracking the ball.");
    label(12,48,info,RGB(212,223,233));
-   if(phase==FIELD_COMPLETE)label(12,84,at_bat.play[6]==3?"Side retired. Space: restart practice":"Space: next batter",RGB(235,241,246));
+   if(phase==FIELD_COMPLETE)label(12,66,at_bat.play[6]==3?"Side retired. Space: restart practice":"Space: next batter",RGB(235,241,246));
   }else if(phase==WALKING || phase==WALK_COMPLETE){
    label(12,48,phase==WALK_COMPLETE?"Space: next batter":"Ball four. Runners advancing.",RGB(212,223,233));
   }else if(phase==AIM && advanced_lineup){
@@ -383,15 +397,13 @@ static void render(void){
   }else if(phase==COMPLETE){
    if(last_call==5 && at_bat.play[6]==3)
     snprintf(info,sizeof(info),"Side retired. Space: restart practice");
-   else if(last_call==5)
-    snprintf(info,sizeof(info),"Space: next batter (slot %u)",(unsigned)at_bat.reserved_slot+1);
-   else snprintf(info,sizeof(info),"Walk with second occupied. Space: restart practice");
+   else snprintf(info,sizeof(info),"Space: next batter (slot %u)",(unsigned)at_bat.reserved_slot+1);
    label(12,48,info,RGB(212,223,233));
   }else if(phase==BATTED)label(12,48,"Ball in play",RGB(212,223,233));
   else if(phase==CONTACT)label(12,48,"Contact. Space: new at-bat",RGB(212,223,233));
   else if(phase==FOUL)label(12,48,"Foul ball. Space: next pitch",RGB(212,223,233));
   else label(12,48,"Space / click: pitch    X: swing    Left / Right: aim",RGB(212,223,233));
-  label(12,66,"T: pitch viewer    Esc: exit",RGB(212,223,233));
+  if(phase!=FIELD_COMPLETE)label(12,66,"T: pitch viewer    Esc: exit",RGB(212,223,233));
   if(!ready)label(12,100,"Could not generate or judge this pitch.",RGB(255,130,130));
   return;
  }
@@ -462,9 +474,11 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
  case WM_TIMER:
   if(taking){
    enum PitchPhase previous=phase;
-   unsigned outs=at_bat.play[6], first=at_bat.first_base_slot;
+   unsigned outs=at_bat.play[6], first=at_bat.first_base_slot, second=at_bat.second_base_slot;
+   unsigned third=at_bat.third_base_slot, runs=at_bat.play[0x142];
    update_appearance();
-   if(previous!=phase || outs!=at_bat.play[6] || first!=at_bat.first_base_slot)update_title(window);
+   if(previous!=phase || outs!=at_bat.play[6] || first!=at_bat.first_base_slot ||
+      second!=at_bat.second_base_slot || third!=at_bat.third_base_slot || runs!=at_bat.play[0x142])update_title(window);
   }
   InvalidateRect(window,NULL,FALSE);return 0;
  case WM_ERASEBKGND:return 1;
