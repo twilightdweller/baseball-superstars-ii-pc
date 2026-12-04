@@ -9,7 +9,7 @@
 #include "pitch_rules.h"
 #include "batted_flight.h"
 #include "force_play.h"
-#include "walk.h"
+#include "home_run.h"
 #include "ball_motion.h"
 #include <string.h>
 #include <stdlib.h>
@@ -36,7 +36,11 @@ static BS2GroundPlay ground;
 static BS2GroundDefense ground_defense;
 static const uint8_t *ground_data;
 static size_t ground_size;
-static int is_ground, is_force;
+static int is_ground, is_force, is_homer;
+static BS2HomeRun homer;
+static BS2HomeRunState homer_state;
+static const uint8_t *homer_data;
+static size_t homer_size;
 static BS2WalkPlay walk_play;
 static BS2Walk walk;
 static const uint8_t *walk_data;
@@ -129,6 +133,8 @@ static void describe_bases(char *out, size_t size, const char *separator) {
 
 static const char *pitch_result(void) {
  if(phase==BATTED)return "Ball in play";
+ if(is_homer && (phase==FIELD_COMPLETE || phase==FIELDING))
+  return homer_state.tick>=homer.call_tick?"Home run":"Ball in play";
  if(is_force && (phase==FIELD_COMPLETE || phase==FIELDING)){
   if(force_defense.outs_made==2)return "Double play";
   if(force_defense.outs_made==1)return force_play.second_tick?"Force out at second":"Ground out";
@@ -160,7 +166,7 @@ static void update_appearance(void) {
     ready=0; phase=AIM; return;
    }
    is_ground=contact_pattern>=3 && contact_pattern<=5;
-   is_force=0;
+   is_force=is_homer=0;
    if(at_bat.second_base_slot || at_bat.third_base_slot)have_field=0;
    else if(at_bat.first_base_slot){
     int lead_preset=slot_preset(at_bat.first_base_slot);
@@ -170,6 +176,10 @@ static void update_appearance(void) {
      is_force=1;field=force_play.field;
      force_defense=(BS2ForceDefense){0};
     }
+   }
+   else if(contact_pattern>=BS2_HOME_RUN){
+    have_field=bs2_find_home_run(homer_data,homer_size,contact_pattern,order,preset==1,&homer);
+    if(have_field==1){is_homer=1;homer_state=(BS2HomeRunState){0};}
    }
    else if(is_ground){
     have_field=bs2_find_ground_play(ground_data,ground_size,contact_pattern,order,preset==1,at_bat.play[6],&ground);
@@ -208,7 +218,8 @@ static void update_appearance(void) {
  if(phase==FIELDING){
   unsigned field_tick=(now-field_started)/20u+1;
   int next;
-  if(is_force)next=bs2_step_force_play(&at_bat,&force_defense,&force_play,force_data,force_size,field_tick);
+  if(is_homer)next=bs2_step_home_run(&at_bat,&homer_state,&homer,field_tick);
+  else if(is_force)next=bs2_step_force_play(&at_bat,&force_defense,&force_play,force_data,force_size,field_tick);
   else if(is_ground)next=bs2_step_ground_play(&at_bat,&ground_defense,&ground,ground_data,ground_size,field_tick);
   else next=bs2_step_fly_out(&at_bat,&field,field_tick);
   if(next<0){ready=0;phase=AIM;}
@@ -248,7 +259,7 @@ static void update_title(HWND window) {
  if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot || at_bat.third_base_slot))snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
  else if(phase==CONTACT)describe_contact(detail,sizeof(detail));
  if(phase==FIELD_COMPLETE){
-  const char *play=is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
+  const char *play=is_homer?"Solo home run":is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
   if(is_ground && !is_force)play=at_bat.first_base_slot?"Reached first":"Out at first";
   snprintf(detail,sizeof(detail),"%s | %s",play,at_bat.play[6]==3?"Side retired":"Next batter ready");
  }
@@ -279,6 +290,8 @@ static void draw_defense_map(unsigned tick) {
  int count;
  if(phase==WALKING || phase==WALK_COMPLETE)
   count=bs2_field_map_frame(walk_data,walk_size,walk_play.map_offset,walk_play.end_tick,tick,&commands);
+ else if(is_homer)
+  count=bs2_field_map_frame(homer_data,homer_size,homer.map_offset,homer.end_tick,tick,&commands);
  else count=bs2_fly_map_frame(map_data,map_size,&field,tick,&commands);
  RECT screen={0,0,480,320};
  FillRect(canvas,&screen,(HBRUSH)GetStockObject(BLACK_BRUSH));
@@ -368,7 +381,10 @@ static void render(void){
   label(12,28,info,RGB(255,205,105));
   if(phase==FIELDING || phase==FIELD_COMPLETE){
    unsigned tick=(GetTickCount()-field_started)/20u+1;
-   if(is_force){
+   if(is_homer){
+    static const char *legs[]={"Running to first.","Rounding first.","Rounding second.","Rounding third.","Crossing home plate."};
+    snprintf(info,sizeof(info),"%s",homer_state.score_tick?"Solo home run.":legs[homer_state.bases]);
+   }else if(is_force){
     const char *action="Pitcher tracking the ground ball.";
     if(force_defense.possessions==1){
      action=force_play.second_tick?"Pitcher throws to second.":"Pitcher throws to first.";
@@ -459,6 +475,11 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   walk_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
   walk_size=SizeofResource(instance,raw);
   if(!walk_data || !walk_size)return -1;
+  raw=FindResourceA(instance,MAKEINTRESOURCEA(111),MAKEINTRESOURCEA(10));
+  if(!raw)return -1;
+  homer_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
+  homer_size=SizeofResource(instance,raw);
+  if(!homer_data || !homer_size)return -1;
   art_dc=CreateCompatibleDC(canvas);
   fields[0]=load_art(instance,FIELD_RIGHT);
   fields[1]=load_art(instance,FIELD_LEFT);
@@ -475,9 +496,9 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   if(taking){
    enum PitchPhase previous=phase;
    unsigned outs=at_bat.play[6], first=at_bat.first_base_slot, second=at_bat.second_base_slot;
-   unsigned third=at_bat.third_base_slot, runs=at_bat.play[0x142];
+   unsigned third=at_bat.third_base_slot, runs=at_bat.play[0x142], call=at_bat.play[11];
    update_appearance();
-   if(previous!=phase || outs!=at_bat.play[6] || first!=at_bat.first_base_slot ||
+   if(previous!=phase || call!=at_bat.play[11] || outs!=at_bat.play[6] || first!=at_bat.first_base_slot ||
       second!=at_bat.second_base_slot || third!=at_bat.third_base_slot || runs!=at_bat.play[0x142])update_title(window);
   }
   InvalidateRect(window,NULL,FALSE);return 0;
