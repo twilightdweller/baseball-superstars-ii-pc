@@ -181,6 +181,16 @@ for tick in (0, 1):
             assert word(RUN+0x2c0) == expected
             seed = word(SEED)
             checks += 1
+# A centered early single, then a timed home run with the same live RNG.
+for early, timed in itertools.product((0, 1), (14, 15, 16)):
+    u.mem_write(PLAY+4, bytes(2))
+    seed = 6676
+    for ace, tick, expected, mgr in ((1, early, 4, TEAM), (0, timed, 22, manager)):
+        put(BATTER+0x28, ace)
+        compare(seed, tick, 0, 0, mgr)
+        assert word(RUN+0x2c0) == expected, (early, timed, ace, word(RUN+0x2c0))
+        seed = word(SEED)
+        checks += 1
 print(f'PASS: {checks} ARM/native swings matched the contact decision, final pattern and RNG state.')
 print('Covered misses and all 18 normal batted-ball patterns, including both sides of each tested contact threshold.')
 print('PASS: Original Swing, IsBattable, Run and GetMotion match both batters across 64 animation ticks.')

@@ -373,6 +373,27 @@ try:
     key(0x1b)
     assert viewer.wait(timeout=5) == 0
     print('PASS: Ara rounded the bases and Medica took a strike with a 1-0 lead.')
+    viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '6676'], startupinfo=startup)
+    hwnd = wait_for(window, 'two-run home run window')
+    assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+    ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+    ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+    wait_for(lambda: 'Safe at first' in title() and 'Complete' in title(), 'single before home run')
+    key(0x20)
+    wait_for(lambda: 'Slot 2: Medica | On first: Ara' in title(), 'Medica batting with Ara on first')
+    ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+    time.sleep(0.305)
+    ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+    wait_for(lambda: 'On first: Medica | On second: Ara' in title(), 'both runners advancing')
+    wait_for(lambda: 'On third: Medica | Score 1-0' in title(), 'Ara scores before Medica')
+    wait_for(lambda: 'Outs 0 | Complete | Two-run home run | Next batter ready | Score 2-0' in title(),
+             'two-run home run with empty bases')
+    key(0x20)
+    wait_for(lambda: 'Slot 3: Ara | Score 2-0' in title(), 'third batter after two-run home run')
+    pitch(1, 'Called strike', 'Balls 0, Strikes 1, Outs 0', bases=' | Score 2-0')
+    key(0x1b)
+    assert viewer.wait(timeout=5) == 0
+    print('PASS: Medica drove in Ara and scored. Slot three took a strike with a 2-0 lead.')
     # Seed 22 selects a normal foul on the first timed swing of this matchup.
     viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '22'], startupinfo=startup)
     hwnd = wait_for(window, 'foul test window')
