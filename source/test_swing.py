@@ -191,13 +191,20 @@ for early, timed in itertools.product((0, 1), (14, 15, 16)):
         assert word(RUN+0x2c0) == expected, (early, timed, ace, word(RUN+0x2c0))
         seed = word(SEED)
         checks += 1
-# The practice swing RNG is still at its initial seed after four takes.
-for ace, seed, expected in ((0, 7, 22), (1, 169, 21)):
-    put(BATTER+0x28, ace)
-    for tick in (14, 15, 16):
-        compare(seed, tick, 0, 0, manager)
-        assert word(RUN+0x2c0) == expected
-        checks += 1
+# Taking pitches does not consume practice swing RNG. Populate the original
+# manager with the runners on base after one, two or three walks.
+for n in range(1, 4):
+    obj = runner + (n-1)*0x200
+    put(manager+0xc, n)
+    put(objects+4*(n-1), obj)
+    put(obj+0x8c, n)
+    assert call(0xc8528, manager, n, 1) == obj
+    for ace, seed, expected in ((0, 7, 22), (1, 169, 21)):
+        put(BATTER+0x28, ace)
+        for tick in (14, 15, 16):
+            compare(seed, tick, 0, 0, manager)
+            assert word(RUN+0x2c0) == expected
+            checks += 1
 print(f'PASS: {checks} ARM/native swings matched the contact decision, final pattern and RNG state.')
 print('Covered misses and all 18 normal batted-ball patterns, including both sides of each tested contact threshold.')
 print('PASS: Original Swing, IsBattable, Run and GetMotion match both batters across 64 animation ticks.')

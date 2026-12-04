@@ -36,7 +36,9 @@ static BS2GroundPlay ground;
 static BS2GroundDefense ground_defense;
 static const uint8_t *ground_data;
 static size_t ground_size;
-static int is_ground, is_force, is_homer, verified_lead;
+static int is_ground, is_force, is_homer, ara_single;
+static unsigned consecutive_walks;
+static const char *const homer_name[]={"Solo home run","Two-run home run","Three-run home run","Grand slam"};
 static BS2HomeRun homer;
 static BS2HomeRunState homer_state;
 static const uint8_t *homer_data;
@@ -62,7 +64,7 @@ static const char *call_name[] = {"Ready", "Called strike", "Ball", "Walk", "", 
 
 static void reset_appearance(void) {
  at_bat = (BS2AtBat){0};
- verified_lead=0; have_field=0; advanced_lineup=0; first_preset=preset;
+ consecutive_walks=0; ara_single=0; have_field=0; advanced_lineup=0; first_preset=preset;
  at_bat.play[0x12d] = 9;
  swing_frame = -1; swing_checked = 0; swing_seed = fixed_practice_seed ? practice_seed : GetTickCount();
  aim = 0; pitch_number = 0; last_call = 0; phase = AIM;
@@ -93,11 +95,9 @@ static void replay(void){
 }
 static void take_or_restart(void) {
  if(phase==WALK_COMPLETE || phase==FIELD_COMPLETE || (phase==COMPLETE && last_call==5)){
-  /* A walk or Ara's group 4 single can set up the next home run.
-     At lineup wrap the same batter may appear twice in succession. */
-  verified_lead=at_bat.first_base_slot==at_bat.batting_slot+1 &&
-    (phase==WALK_COMPLETE || (phase==FIELD_COMPLETE && is_ground && !is_force &&
-                             preset==1 && field.group==4 && field.order==0));
+  consecutive_walks=phase==WALK_COMPLETE?consecutive_walks+1:0;
+  ara_single=phase==FIELD_COMPLETE && is_ground && !is_force && preset==1 &&
+             field.group==4 && field.order==0 && at_bat.first_base_slot==at_bat.batting_slot+1;
   if(at_bat.play[6]<3 && bs2_begin_next_batter(&at_bat)==0){
    advanced_lineup=1;
    preset=at_bat.batting_slot%2 ? 3-first_preset : first_preset;
@@ -173,13 +173,21 @@ static void update_appearance(void) {
    }
    is_ground=contact_pattern>=3 && contact_pattern<=5;
    is_force=is_homer=0;
-   if(at_bat.second_base_slot || at_bat.third_base_slot)have_field=0;
-   else if(contact_pattern>=BS2_HOME_RUN){
-    int occupied=at_bat.first_base_slot!=0;
-    have_field=occupied && (!verified_lead || slot_preset(at_bat.first_base_slot)==preset) ? 0 :
-     bs2_find_home_run(homer_data,homer_size,contact_pattern,order,preset==1,occupied,&homer);
+   if(contact_pattern>=BS2_HOME_RUN){
+    unsigned slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
+    unsigned occupied=0;
+    while(occupied<3 && slots[occupied])++occupied;
+    /* Accept only the consecutive walks and alternating lineup used in the
+       ARM comparisons. Slot nine can wrap to another copy of the same player. */
+    int supported=!occupied || consecutive_walks==occupied || (occupied==1 && ara_single);
+    for(unsigned i=0;i<3;++i){
+     if(i<occupied && slot_preset(slots[i])!=(i%2?preset:3-preset))supported=0;
+     if(i>=occupied && slots[i])supported=0;
+    }
+    have_field=supported?bs2_find_home_run(homer_data,homer_size,contact_pattern,order,preset==1,occupied,&homer):0;
     if(have_field==1){is_homer=1;homer_state=(BS2HomeRunState){0};}
    }
+   else if(at_bat.second_base_slot || at_bat.third_base_slot)have_field=0;
    else if(at_bat.first_base_slot){
     int lead_preset=slot_preset(at_bat.first_base_slot);
     have_field=bs2_find_force_play(force_data,force_size,contact_pattern,order,preset==1,
@@ -267,7 +275,7 @@ static void update_title(HWND window) {
  if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot || at_bat.third_base_slot))snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
  else if(phase==CONTACT)describe_contact(detail,sizeof(detail));
  if(phase==FIELD_COMPLETE){
-  const char *play=is_homer?(homer.occupied?"Two-run home run":"Solo home run"):is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
+  const char *play=is_homer?homer_name[homer.occupied]:is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
   if(is_ground && !is_force)play=at_bat.first_base_slot?"Reached first":"Out at first";
   snprintf(detail,sizeof(detail),"%s | %s",play,at_bat.play[6]==3?"Side retired":"Next batter ready");
  }
@@ -391,10 +399,12 @@ static void render(void){
    unsigned tick=(GetTickCount()-field_started)/20u+1;
    if(is_homer){
     static const char *legs[]={"Running to first.","Rounding first.","Rounding second.","Rounding third.","Crossing home plate."};
-    if(homer_state.score_tick)snprintf(info,sizeof(info),"%s",homer.occupied?"Two-run home run.":"Solo home run.");
-    else if(homer_state.lead_scored)snprintf(info,sizeof(info),"%s scores. %s is still running.",
-             preset==1?"Medica":"Ara",preset==1?"Ara":"Medica");
-    else snprintf(info,sizeof(info),"%s",legs[homer_state.bases]);
+    if(homer_state.score_tick)snprintf(info,sizeof(info),"%s.",homer_name[homer.occupied]);
+    else if(homer_state.scored){
+     unsigned runs=0;
+     for(unsigned i=1;i<=homer.occupied;++i)runs+=(homer_state.scored>>i)&1u;
+     snprintf(info,sizeof(info),"%u %s scored. %s",runs,runs==1?"run":"runs",legs[homer_state.bases[0]]);
+    }else snprintf(info,sizeof(info),"%s",legs[homer_state.bases[0]]);
    }else if(is_force){
     const char *action="Pitcher tracking the ground ball.";
     if(force_defense.possessions==1){

@@ -1,4 +1,4 @@
-"""Follow solo and two-run home runs through the original defense and score display."""
+"""Follow home runs from empty bases through bases loaded through the original defense and score display."""
 from pathlib import Path
 import struct
 import sys
@@ -7,12 +7,12 @@ import zipfile
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R8
 
 from extract_batted_flight import DEFENSE, GAME, PATTERNS, PLAY
-from extract_fly_outs import (ATT_ENTRY, DEF_ENTRY, RUNNERS, STATS, advance_batter_on_first, begin_play, minimap, seed_for)
+from extract_fly_outs import (ATT_ENTRY, DEF_ENTRY, RUNNERS, STATS, advance_reserved_batter, advance_batter_on_first, begin_play, minimap, seed_for)
 from extract_walk import ROUTE, bases, setup_walk, walk
 from first_base_pitch_reference import prepare_pitch_judge
 
 HEADER = struct.Struct('<4B2HI')
-WIDTH = HEADER.size + 7*ROUTE.size
+WIDTH = HEADER.size + 10*ROUTE.size
 
 
 def prepare_score_display(arm, score):
@@ -105,15 +105,18 @@ def begin_normal_pitch(arm):
     assert cpu.mem_read(PLAY+0x26, 1)[0] == arm.word(arm.word(0x1f9d44)+0xc0) == 1
 
 
-def two_run(archive, flights, group, outs=0, *, walked=False, hitter=0):
-    # Keep the original runner manager alive across both plate appearances.
+def occupied_home_run(archive, flights, group, outs=0, *, walked=False, hitter=0, count=1):
+    assert 1 <= count <= 3
     if walked:
-        arm = setup_walk(archive, [1-hitter, hitter]*4+[1-hitter], 0, outs)
+        lineup = [hitter ^ ((i-count) % 2) for i in range(9)]
+        arm = setup_walk(archive, lineup, 0, outs)
         draw = minimap(arm)
-        walk(arm, draw)
-        assert arm.word(arm.word(0x1f9d44)+0xc0) == 2
+        for i in range(count):
+            walk(arm, draw)
+            assert arm.word(arm.word(0x1f9d44)+0xc0) == 2
+            assert advance_reserved_batter(arm) == i+1
     else:
-        assert hitter == 0
+        assert hitter == 0 and count == 1
         arm, _ = begin_play(archive, 4, 0, 1, outs, seed_for(flights, 4, 0), 0, (0, 0))
         for _ in range(200):
             if arm.call(0xad5b4, DEFENSE):
@@ -121,8 +124,10 @@ def two_run(archive, flights, group, outs=0, *, walked=False, hitter=0):
         else:
             raise AssertionError('Opening single did not finish')
         draw = minimap(arm)
-    lead, slot = advance_batter_on_first(arm)
-    assert slot == 1
+        lead, slot = advance_batter_on_first(arm)
+        assert slot == 1 and bases(arm)[0] == lead
+    runners = bases(arm)[:count]
+    assert all(runners) and len(set(runners)) == count
     arm.call(0xd7f64, PLAY)
     begin_normal_pitch(arm)
     arm.cpu.mem_write(PLAY+0x11, bytes([1]))
@@ -130,8 +135,10 @@ def two_run(archive, flights, group, outs=0, *, walked=False, hitter=0):
     arm.put(0x2fd35c, seed_for(flights, group, 0))
     arm.call(0xad114, DEFENSE)
     env = prepare_score_display(arm, (0, 0))
-    batter = arm.word(RUNNERS+4)
-    routes = {lead: [], batter: []}
+    movers = (arm.word(RUNNERS+4*count), *runners)
+    routes = {obj: [] for obj in movers}
+    slots = {obj: count+1-i for i, obj in enumerate(movers)}
+    slots[0] = 0
     frames = []
 
     def move(cpu, pc, size, context):
@@ -148,57 +155,79 @@ def two_run(archive, flights, group, outs=0, *, walked=False, hitter=0):
 
     arm.hook(0xcf264, move)
     call_tick = 0
-    # Reference timings for Medica batting and Ara batting, respectively.
-    second, third, home = (23, 53, 84) if hitter else (22, 51, 81)
-    first_b, second_b, third_b, home_b = (30, 59, 88, 118) if hitter else (31, 61, 91, 122)
-    end = home_b+62
-    for tick in range(1, end+1):
+    score_tick = 0
+    score_changes = []
+    for tick in range(1, 251):
         ended = arm.call(0xad5b4, DEFENSE)
         cpu = arm.cpu
         call = cpu.mem_read(PLAY+11, 1)[0]
         if call and not call_tick:
             call_tick = tick
         assert call == (6 if call_tick else 0)
-        runs = int(tick > home)+int(tick > home_b)
-        assert tuple(cpu.mem_read(PLAY+0x142, 2)) == (runs, 0)
-        assert cpu.mem_read(PLAY+0x130, 1)[0] == runs
-        assert cpu.mem_read(PLAY+6, 1)[0] == outs
-        if tick == home_b+1:
+        runs = cpu.mem_read(PLAY+0x142, 1)[0]
+        if runs > len(score_changes):
+            score_changes.append(tick)
+        assert runs == len(score_changes) == cpu.mem_read(PLAY+0x130, 1)[0]
+        assert cpu.mem_read(PLAY+0x143, 1)[0] == 0 and cpu.mem_read(PLAY+6, 1)[0] == outs
+        if runs == count+1 and not score_tick:
+            score_tick = tick
             duration = cpu.mem_read(GAME+0x391, 1)[0]
-            assert arm.word(GAME+0x388) == 2*duration and arm.word(GAME+0x38c) == 2
+            assert arm.word(GAME+0x388) == runs*duration and arm.word(GAME+0x38c) == runs
             cpu.mem_write(GAME+0x1241, bytes([1]))
         draw_score(arm, env)
-        occupied = bases(arm)
-        assert occupied == (lead if tick < second else batter if first_b <= tick < second_b else 0,
-                            lead if second <= tick < third else batter if second_b <= tick < third_b else 0,
-                            lead if third <= tick < home else batter if third_b <= tick < home_b else 0)
-        positions = tuple(bytes(cpu.mem_read(obj+0x20, 12)) for obj in (batter, lead))
-        slots = tuple((0, lead, batter).index(obj) for obj in occupied)
-        frames.append((positions, slots, runs, call, cpu.mem_read(ATT_ENTRY+0x295, 1)[0], draw()))
-        assert bool(ended) == (tick == end)
-    assert arm.word(DEFENSE+0x18) == 14 and len(routes[batter]) == 4 and len(routes[lead]) == 3
-    assert tick == home_b+2+3*duration
-    return arm, routes[batter]+routes[lead], frames, call_tick, duration
+        occupied = tuple(slots[obj] for obj in bases(arm))
+        positions = tuple(bytes(cpu.mem_read(obj+0x20, 12)) for obj in movers)
+        frames.append((positions, occupied, runs, call, cpu.mem_read(ATT_ENTRY+0x295, 1)[0], draw()))
+        if ended:
+            break
+    else:
+        raise RuntimeError(f'Home run stalled with {count} runners, group {group}, hitter {hitter}')
+    assert arm.word(DEFENSE+0x18) == 14 and not any(occupied)
+    assert all(len(routes[obj]) == 4-i for i, obj in enumerate(movers))
+    assert score_tick and tick == score_tick+(count+2)*duration+1
+    if count == 1:
+        assert score_changes == ([85, 119] if hitter else [82, 123])
+        second, third, home = (23, 53, 84) if hitter else (22, 51, 81)
+        first_b, second_b, third_b, home_b = (30, 59, 88, 118) if hitter else (31, 61, 91, 122)
+        for t, frame in enumerate(frames, 1):
+            assert frame[1] == (1 if t < second else 2 if first_b <= t < second_b else 0,
+                                1 if second <= t < third else 2 if second_b <= t < third_b else 0,
+                                1 if third <= t < home else 2 if third_b <= t < home_b else 0)
+        assert tick == home_b+62
+    elif count == 2:
+        assert score_changes == ([50, 85, 119] if hitter else [52, 82, 123])
+    else:
+        assert score_changes == ([25, 50, 85, 139] if hitter else [24, 52, 82, 139])
+    return arm, [leg for obj in movers for leg in routes[obj]], frames, call_tick, duration
 
 
-def extract(apk, flights, destination):
-    output = bytearray(b'HR03'+bytes(12*WIDTH))
-    with zipfile.ZipFile(apk) as archive:
-        for group in range(21, 24):
-            for batter, occupied in ((0, False), (1, False), (0, True), (1, True)):
-                if occupied:
-                    _, routes, frames, call, duration = two_run(archive, flights, group, walked=True, hitter=batter)
-                else:
-                    _, routes, frames, call, duration = home_run(archive, flights, group, batter)
-                offset = 4+(4*(group-21)+batter+2*occupied)*WIDTH
-                HEADER.pack_into(output, offset, group, batter, call, duration, len(frames), int(occupied), len(output))
-                for i, route in enumerate(routes):
-                    ROUTE.pack_into(output, offset+HEADER.size+i*ROUTE.size, *route)
-                output.extend(b''.join(f[-1] for f in frames))
+def record(archive, flights, group, batter, count):
+    if count:
+        result = occupied_home_run(archive, flights, group, walked=True, hitter=batter, count=count)
+    else:
+        result = home_run(archive, flights, group, batter)
+    _, routes, frames, call, duration = result
+    return group, batter, count, routes, call, duration, len(frames), b''.join(f[-1] for f in frames)
+
+
+def write_records(records, destination):
+    output = bytearray(b'HR04'+bytes(24*WIDTH))
+    for group, batter, count, routes, call, duration, end, commands in records:
+        offset = 4+(8*(group-21)+batter+2*count)*WIDTH
+        HEADER.pack_into(output, offset, group, batter, call, duration, end, count, len(output))
+        for i, route in enumerate(routes):
+            ROUTE.pack_into(output, offset+HEADER.size+i*ROUTE.size, *route)
+        output.extend(commands)
     temp = destination.with_suffix('.tmp')
     temp.write_bytes(output)
     temp.replace(destination)
-    print('Six solo and six two-run home runs verified through score display and defense exit.')
+
+
+def extract(apk, flights, destination):
+    with zipfile.ZipFile(apk) as archive:
+        write_records((record(archive, flights, group, batter, count)
+                       for group in range(21, 24) for count in range(4) for batter in range(2)), destination)
+    print('24 home runs verified from empty bases through bases loaded.')
 
 
 if __name__ == '__main__':

@@ -2,15 +2,18 @@
 #include "batting.h"
 #include <string.h>
 
-_Static_assert(sizeof(BS2HomeRun) == 208, "home run resource layout");
+_Static_assert(sizeof(BS2HomeRun) == 292, "home run resource layout");
+
+/* First leg in the packed resource for each starting base, home first. */
+static const unsigned first_leg[] = {0, 4, 7, 9};
 
 int bs2_find_home_run(const uint8_t *data, size_t size, int group, unsigned order,
                       int batter, int occupied, BS2HomeRun *play) {
     /* IsHomerun (0x164264). Only the first shuffled flight has a verified map. */
     if (group < BS2_HOME_RUN || group > BS2_HOME_RUN+2 || order) return 0;
-    size_t start = 4+12*sizeof(*play);
-    if (!data || !play || size < start || memcmp(data, "HR03", 4) || (unsigned)batter > 1 || (unsigned)occupied > 1) return -1;
-    unsigned index = 4*(group-BS2_HOME_RUN)+batter+2*occupied;
+    size_t start = 4+24*sizeof(*play);
+    if (!data || !play || size < start || memcmp(data, "HR04", 4) || (unsigned)batter > 1 || (unsigned)occupied > 3) return -1;
+    unsigned index = 8*(group-BS2_HOME_RUN)+batter+2*occupied;
     BS2HomeRun record;
     memcpy(&record, data+4+index*sizeof(record), sizeof(record));
     if (record.group != group || record.batter != batter || record.occupied != occupied || !record.call_tick || !record.duration ||
@@ -21,11 +24,11 @@ int bs2_find_home_run(const uint8_t *data, size_t size, int group, unsigned orde
         if (leg->speed <= 0 || !memcmp(&leg->start, &leg->bag, sizeof(leg->bag)) ||
             memcmp(&leg->bag, &record.routes[(i+1)%4].start, sizeof(leg->bag))) return -1;
     }
-    if (occupied) {
-        for (unsigned i = 4; i < 7; ++i) {
-            const BS2WalkRoute *leg = &record.routes[i];
-            if (leg->speed <= 0 || memcmp(&leg->bag, &record.routes[i-3].bag, sizeof(leg->bag)) ||
-                (i > 4 && memcmp(&leg->start, &record.routes[i-1].bag, sizeof(leg->start)))) return -1;
+    for (unsigned runner = 1; runner <= record.occupied; ++runner) {
+        for (unsigned base = runner; base < 4; ++base) {
+            const BS2WalkRoute *leg = &record.routes[first_leg[runner]+base-runner];
+            if (leg->speed <= 0 || memcmp(&leg->bag, &record.routes[base].bag, sizeof(leg->bag)) ||
+                (base > runner && memcmp(&leg->start, &leg[-1].bag, sizeof(leg->start)))) return -1;
         }
     }
     *play = record;
@@ -44,45 +47,44 @@ static void credit_run(BS2AtBat *ab) {
 
 int bs2_step_home_run(BS2AtBat *ab, BS2HomeRunState *state, const BS2HomeRun *play, unsigned until) {
     if (!ab || !state || !play || !ab->play[0x11] || ab->play[0x1c] || ab->play[6] >= 3 ||
-        ab->batting_slot >= 9 || state->bases > 4 || state->lead_base > 4 || !play->end_tick) return -1;
+        ab->batting_slot >= 9 || play->occupied > 3 || !play->end_tick) return -1;
+    uint8_t *bags[] = {&ab->first_base_slot, &ab->second_base_slot, &ab->third_base_slot};
     if (!state->tick) {
-        if (!!ab->first_base_slot != play->occupied || ab->second_base_slot || ab->third_base_slot ||
-            ab->batter_reserved || state->bases || state->score_tick || state->lead_scored ||
-            ab->first_base_slot > 9 || ab->first_base_slot == ab->batting_slot+1) return -1;
-        state->position = play->routes[0].start;
-        state->lead_slot = ab->first_base_slot;
-        state->lead_base = play->occupied;
-        if (play->occupied) state->lead_position = play->routes[4].start;
+        if (ab->batter_reserved || state->score_tick || state->scored) return -1;
+        unsigned seen = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            unsigned slot = i ? *bags[i-1] : ab->batting_slot+1;
+            if ((i <= play->occupied) != (slot != 0) || slot > 9 || (slot && (seen & (1u << slot)))) return -1;
+            if (!slot) continue;
+            seen |= 1u << slot;
+            state->slots[i] = (uint8_t)slot;
+            state->bases[i] = (uint8_t)i;
+            state->positions[i] = play->routes[first_leg[i]].start;
+        }
     }
     while (state->tick < until && state->tick < play->end_tick) {
         ++state->tick;
         if (state->tick == play->call_tick) ab->play[11] = 6;
-        /* The lead runner starts off first. Each player scores one update
-           after reaching home. Only the batter starts the score display. */
-        if (play->occupied) {
-            if (!state->lead_base) return -1;
-            if (state->lead_base < 4) {
-                if (arrived(&state->lead_position, &play->routes[3+state->lead_base]))
-                    ++state->lead_base;
-            } else if (!state->lead_scored) {
+        *bags[0] = *bags[1] = *bags[2] = 0;
+        /* RunnerMgr reports the leading player first if two players
+           temporarily share a base. Credit home on the following tick. */
+        for (int i = play->occupied; i >= 0; --i) {
+            unsigned base = state->bases[i];
+            if (base < (unsigned)i || base > 4) return -1;
+            if (base < 4) {
+                const BS2WalkRoute *leg = &play->routes[first_leg[i]+base-i];
+                if (arrived(&state->positions[i], leg)) base = ++state->bases[i];
+            } else if (!(state->scored & (1u << i))) {
+                if (!i) {
+                    /* DrawDefenseScore counts down once per run plus a final interval. */
+                    if (state->scored != (1u << (play->occupied+1))-2 ||
+                        state->tick+(2+play->occupied)*play->duration+1 != play->end_tick) return -1;
+                    state->score_tick = state->tick;
+                }
+                state->scored |= 1u << i;
                 credit_run(ab);
-                state->lead_scored = 1;
             }
-        }
-        if (state->bases < 4) {
-            if (arrived(&state->position, &play->routes[state->bases])) ++state->bases;
-        } else if (!state->score_tick) {
-            /* DrawDefenseScore (0x16bc54) counts down once per run and
-               once more before defense releases the next batter. */
-            if (state->lead_scored != play->occupied ||
-                state->tick+(2+play->occupied)*play->duration+1 != play->end_tick) return -1;
-            state->score_tick = state->tick;
-            credit_run(ab);
-        }
-        uint8_t *bags[] = {&ab->first_base_slot, &ab->second_base_slot, &ab->third_base_slot};
-        for (unsigned i = 1; i <= 3; ++i) {
-            *bags[i-1] = state->lead_base == i ? (uint8_t)state->lead_slot :
-                         state->bases == i ? ab->batting_slot+1 : 0;
+            if (base && base < 4 && !*bags[base-1]) *bags[base-1] = state->slots[i];
         }
     }
     if (state->tick < play->end_tick) return 0;
