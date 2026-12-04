@@ -35,6 +35,13 @@ int bs2_pitch_in_zone(const BS2Point3 *sample, const BS2Projection *camera,
            between(p.y, zone->first.y, zone->second.y);
 }
 
+void bs2_begin_normal_pitch(BS2AtBat *ab) {
+    if (!ab) return;
+    /* INIT_HANDLER_GSTATE_PITCH, 0x1726cc and 0x1726d8. A walk leaves
+       action 2 in both the play and the defense environment. */
+    ab->defense_action = ab->play[0x26] = 1;
+}
+
 int bs2_judge_unhit_curve(BS2AtBat *ab, int swung, const BS2Point3 *path, size_t samples,
                    const BS2Projection *camera, const BS2StrikeZone *zone) {
     if ((swung != 0 && swung != 1) || !ab || !path || !camera || !zone || samples < 5 || samples > 4099 || ab->batter_reserved ||

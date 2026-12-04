@@ -8,10 +8,9 @@ int bs2_find_home_run(const uint8_t *data, size_t size, int group, unsigned orde
                       int batter, int occupied, BS2HomeRun *play) {
     /* IsHomerun (0x164264). Only the first shuffled flight has a verified map. */
     if (group < BS2_HOME_RUN || group > BS2_HOME_RUN+2 || order) return 0;
-    if (occupied && batter != 0) return 0;
-    size_t start = 4+9*sizeof(*play);
-    if (!data || !play || size < start || memcmp(data, "HR02", 4) || (unsigned)batter > 1 || (unsigned)occupied > 1) return -1;
-    unsigned index = 3*(group-BS2_HOME_RUN)+batter+2*occupied;
+    size_t start = 4+12*sizeof(*play);
+    if (!data || !play || size < start || memcmp(data, "HR03", 4) || (unsigned)batter > 1 || (unsigned)occupied > 1) return -1;
+    unsigned index = 4*(group-BS2_HOME_RUN)+batter+2*occupied;
     BS2HomeRun record;
     memcpy(&record, data+4+index*sizeof(record), sizeof(record));
     if (record.group != group || record.batter != batter || record.occupied != occupied || !record.call_tick || !record.duration ||

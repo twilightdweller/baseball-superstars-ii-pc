@@ -38,6 +38,8 @@ step = dll.bs2_step_home_run
 step.argtypes = [C.POINTER(AtBat), C.POINTER(State), C.POINTER(Play), C.c_uint]
 frame = dll.bs2_field_map_frame
 frame.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t, C.c_uint, C.c_uint, C.POINTER(C.c_void_p)]
+dll.bs2_begin_normal_pitch.argtypes = [C.POINTER(AtBat)]
+dll.bs2_begin_normal_pitch.restype = None
 advance = dll.bs2_begin_next_batter
 advance.argtypes = [C.POINTER(AtBat)]
 
@@ -76,18 +78,21 @@ def compare(archive, group, batter, outs):
     return len(frames)
 
 
-def compare_two_run(archive, group, outs):
-    arm, routes, frames, call, duration = two_run(archive, flights, group, outs)
+def compare_two_run(archive, group, outs, *, walked=False, hitter=0):
+    arm, routes, frames, call, duration = two_run(archive, flights, group, outs, walked=walked, hitter=hitter)
     play, ab, state = Play(), AtBat(), State()
-    assert lookup(data, len(data), group, 0, 0, 1, play) == 1
+    assert lookup(data, len(data), group, 0, hitter, 1, play) == 1
     assert (play.call, play.duration, play.end, play.occupied) == (call, duration, len(frames), 1)
     for i, leg in enumerate(routes):
         assert tuple(play.routes[7*i:7*i+7]) == leg
     ab.slot, ab.first, ab.play[6], ab.play[0x11], ab.play[0x12d] = 1, 1, outs, 1, 9
+    ab.play[0x26] = ab.action = 2 if walked else 0
+    dll.bs2_begin_normal_pitch(C.byref(ab))
+    assert ab.play[0x26] == ab.action == arm.cpu.mem_read(PLAY+0x26, 1)[0] == 1
     skipped = AtBat.from_buffer_copy(ab)
     assert step(skipped, State(), play, 999) == 14
     for tick, (positions, slots, runs, code, reserved, commands) in enumerate(frames, 1):
-        case = group, outs, tick
+        case = group, outs, walked, hitter, tick
         assert step(ab, state, play, tick) == (14 if tick == play.end else 0), case
         assert (bytes(state.position), bytes(state.lead_position)) == positions, (case, positions, tuple(state.lead_position))
         assert (ab.first, ab.second, ab.third) == slots, case
@@ -106,7 +111,9 @@ def compare_two_run(archive, group, outs):
 
 
 play = Play()
-assert lookup(data, len(data), 22, 0, 1, 1, play) == 0
+assert lookup(data, len(data), 22, 0, 1, 2, play) == -1
+assert lookup(data, len(data), 22, 1, 1, 1, play) == 0
+assert lookup(data, len(data), 22, 0, 1, 1, play) == 1
 assert lookup(data, len(data), 22, 0, 0, 1, play) == 1
 invalid = AtBat()
 invalid.slot, invalid.play[0x11] = 1, 1
@@ -132,3 +139,8 @@ print(f'PASS: 18 solo home runs, {ticks} defense frames, lineup changes and next
 with zipfile.ZipFile(sys.argv[1]) as archive:
     ticks = sum(compare_two_run(archive, group, outs) for group in range(21, 24) for outs in range(3))
 print(f'PASS: 9 two-run home runs after a single, {ticks} frames and next pitches matched.')
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    ticks = sum(compare_two_run(archive, group, outs, walked=True, hitter=hitter)
+                for group in range(21, 24) for hitter in range(2) for outs in range(3))
+print(f'PASS: 18 two-run home runs after a walk, {ticks} frames and next pitches matched.')

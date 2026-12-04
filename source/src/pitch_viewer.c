@@ -36,7 +36,7 @@ static BS2GroundPlay ground;
 static BS2GroundDefense ground_defense;
 static const uint8_t *ground_data;
 static size_t ground_size;
-static int is_ground, is_force, is_homer, ara_single;
+static int is_ground, is_force, is_homer, verified_lead;
 static BS2HomeRun homer;
 static BS2HomeRunState homer_state;
 static const uint8_t *homer_data;
@@ -62,7 +62,7 @@ static const char *call_name[] = {"Ready", "Called strike", "Ball", "Walk", "", 
 
 static void reset_appearance(void) {
  at_bat = (BS2AtBat){0};
- ara_single=0; have_field=0; advanced_lineup=0; first_preset=preset;
+ verified_lead=0; have_field=0; advanced_lineup=0; first_preset=preset;
  at_bat.play[0x12d] = 9;
  swing_frame = -1; swing_checked = 0; swing_seed = fixed_practice_seed ? practice_seed : GetTickCount();
  aim = 0; pitch_number = 0; last_call = 0; phase = AIM;
@@ -93,10 +93,11 @@ static void replay(void){
 }
 static void take_or_restart(void) {
  if(phase==WALK_COMPLETE || phase==FIELD_COMPLETE || (phase==COMPLETE && last_call==5)){
-  /* The verified two-run play starts with Ara's group 4 single. A walk
-     or another intervening plate appearance has a different setup. */
-  ara_single=phase==FIELD_COMPLETE && is_ground && !is_force && preset==1 &&
-             field.group==4 && field.order==0 && at_bat.first_base_slot==at_bat.batting_slot+1;
+  /* A walk or Ara's group 4 single can set up the next home run.
+     At lineup wrap the same batter may appear twice in succession. */
+  verified_lead=at_bat.first_base_slot==at_bat.batting_slot+1 &&
+    (phase==WALK_COMPLETE || (phase==FIELD_COMPLETE && is_ground && !is_force &&
+                             preset==1 && field.group==4 && field.order==0));
   if(at_bat.play[6]<3 && bs2_begin_next_batter(&at_bat)==0){
    advanced_lineup=1;
    preset=at_bat.batting_slot%2 ? 3-first_preset : first_preset;
@@ -107,6 +108,7 @@ static void take_or_restart(void) {
  }
  if(phase==COMPLETE || phase==CONTACT){reset_appearance();replay();return;}
  if((phase==AIM || phase==FOUL) && ready){
+  bs2_begin_normal_pitch(&at_bat);
   at_bat.play[0x11]=at_bat.play[0x1c]=0;
   swing_frame=-1; swing_checked=0; started=GetTickCount(); ++pitch_number; phase=DELIVERY;
  }
@@ -174,7 +176,7 @@ static void update_appearance(void) {
    if(at_bat.second_base_slot || at_bat.third_base_slot)have_field=0;
    else if(contact_pattern>=BS2_HOME_RUN){
     int occupied=at_bat.first_base_slot!=0;
-    have_field=occupied && !ara_single ? 0 :
+    have_field=occupied && (!verified_lead || slot_preset(at_bat.first_base_slot)==preset) ? 0 :
      bs2_find_home_run(homer_data,homer_size,contact_pattern,order,preset==1,occupied,&homer);
     if(have_field==1){is_homer=1;homer_state=(BS2HomeRunState){0};}
    }
@@ -390,7 +392,8 @@ static void render(void){
    if(is_homer){
     static const char *legs[]={"Running to first.","Rounding first.","Rounding second.","Rounding third.","Crossing home plate."};
     if(homer_state.score_tick)snprintf(info,sizeof(info),"%s",homer.occupied?"Two-run home run.":"Solo home run.");
-    else if(homer_state.lead_scored)snprintf(info,sizeof(info),"Ara scores. Medica is still running.");
+    else if(homer_state.lead_scored)snprintf(info,sizeof(info),"%s scores. %s is still running.",
+             preset==1?"Medica":"Ara",preset==1?"Ara":"Medica");
     else snprintf(info,sizeof(info),"%s",legs[homer_state.bases]);
    }else if(is_force){
     const char *action="Pitcher tracking the ground ball.";

@@ -394,6 +394,36 @@ try:
     key(0x1b)
     assert viewer.wait(timeout=5) == 0
     print('PASS: Medica drove in Ara and scored. Slot three took a strike with a 2-0 lead.')
+    for seed, lead, hitter, outs in (('7', 'Ara', 'Medica', 0), ('169', 'Medica', 'Ara', 1)):
+        viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', seed], startupinfo=startup)
+        hwnd = wait_for(window, 'walk before a two-run home run')
+        assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+        if outs:
+            for i in (1, 2):
+                pitch(i, 'Called strike', f'Balls 0, Strikes {i}, Outs 0')
+            pitch(3, 'Called strikeout', 'Balls 0, Strikes 2, Outs 1', True)
+            key(0x20)
+            wait_for(lambda: 'Slot 2: Medica' in title(), 'Medica leading off the sequence')
+        for _ in range(6):
+            key(0x27)
+        for i in (1, 2, 3):
+            pitch(i, 'Ball', f'Balls {i}, Strikes 0, Outs {outs}')
+        pitch(4, 'Walk', f'Balls 4, Strikes 0, Outs {outs}', True, f' | On first: {lead}')
+        key(0x20)
+        wait_for(lambda: f'Slot {2+outs}: {hitter} | On first: {lead}' in title(), 'runner after ball four')
+        ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+        time.sleep(0.305)
+        ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+        wait_for(lambda: f'On first: {hitter} | On second: {lead}' in title(), 'both runners advancing')
+        wait_for(lambda: f'On third: {hitter} | Score 1-0' in title(), 'walked runner scores')
+        wait_for(lambda: f'Outs {outs} | Complete | Two-run home run | Next batter ready | Score 2-0' in title(),
+                 'home run after walk')
+        key(0x20)
+        wait_for(lambda: f'Slot {3+outs}: {lead} | Score 2-0' in title(), 'empty bases after both runs')
+        pitch(1, 'Called strike', f'Balls 0, Strikes 1, Outs {outs}', bases=' | Score 2-0')
+        key(0x1b)
+        assert viewer.wait(timeout=5) == 0
+        print(f'PASS: {lead} walked and {hitter} homered. Next pitch kept the 2-0 score and {outs} outs.')
     # Seed 22 selects a normal foul on the first timed swing of this matchup.
     viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '22'], startupinfo=startup)
     hwnd = wait_for(window, 'foul test window')

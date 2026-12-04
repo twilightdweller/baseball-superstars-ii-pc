@@ -2,7 +2,7 @@
 
 This project is recovering the Android edition of *Baseball Superstars II* for native 64-bit Windows. The immediate goal is to play a complete baseball game as the batter, from the first pitch to the final score. The longer-term goal includes the original game modes and progression, with offline play and an optional premium-currency grant.
 
-**Playable now.** Bat as Ara or Medica against Celine. You can take pitches, swing, walk, strike out, or stay at the plate after an empty-base foul. Nine empty-base grounders can end in a hit or an out at first. Four fly-ball variants play through the catch. Both batters can hit a solo home run in each of three directions on the first variant of that direction. After a supported single by Ara, Medica can drive her in with a two-run homer. A grounder back to the pitcher can end in a double play. With two outs the pitcher throws directly to first to end the half. The next batter inherits the count of outs and the remaining runners. Walks can load the bases and score runs. The scoreboard and all three runners carry into the next plate appearance. Unresolved batted balls still end the sequence.
+**Playable now.** Bat as Ara or Medica against Celine. You can take pitches, swing, walk, strike out, or stay at the plate after an empty-base foul. Nine empty-base grounders can end in a hit or an out at first. Four fly-ball variants play through the catch. Both batters can hit a solo home run in each of three directions on the first variant of that direction. Either batter can hit a two-run homer immediately after the other walks. Medica can also drive in Ara after a supported single. A grounder back to the pitcher can end in a double play. With two outs the pitcher throws directly to first to end the half. The next batter inherits the count of outs and the remaining runners. Walks can load the bases and score runs. The scoreboard and all three runners carry into the next plate appearance. Unresolved batted balls still end the sequence.
 
 ## Build and play
 
@@ -39,6 +39,14 @@ To score twice on a hit, start a fresh process with seed 6676. Press Space and i
 .\build\BS2-Pitch-Motion.exe --at-bat --seed 6676
 ```
 
+To try a walk followed by a home run, start a fresh process with the command below. Tap Right six times and use Space to take four pitches, waiting for each call. Once Ara reaches first, press Space for Medica. Leave the target centered, press Space and swing with X about 0.30 seconds later. Both runners score. Press Space to continue with empty bases and a 2-0 lead.
+
+```powershell
+.\build\BS2-Pitch-Motion.exe --at-bat --seed 7
+```
+
+To try the reverse order, use seed 169. Take three called strikes with Ara, advance to Medica and walk her using the same controls. Bring up Ara and swing at the same timing. The next batter inherits the 2-0 score and one out.
+
 To score on walks, take four consecutive walks. For each batter, tap Right six times and press Space for each of the four pitches, waiting for the call between pitches. After each walk, press Space to bring up the next batter. The target returns to center. The third walk loads the bases, the fourth scores a run, and a fifth makes it 2-0 with the bases still loaded.
 
 To play through a single and a double play, start a fresh process with the command below. With the target centered, press Space and immediately press X. Ara beats the throw. After the call, press Space to bring up Medica, then press Space and immediately press X again. The pitcher fields the ball, the second baseman forces Ara out, and the relay beats Medica to first. Press Space to continue with two outs and empty bases.
@@ -53,7 +61,7 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Milestones
 
-**Estimated completion at checkpoint 23: about 23% of the full port and 34% of the batter-game milestone.** These are engineering estimates of implementation and integration effort. The full-port estimate weights all rows below. The batter-game estimate weights the four rows from pitching through match flow, which account for 45% of the full scope. Test case counts measure coverage of individual routines. An entire nine-inning game has yet to pass an end-to-end test.
+**Estimated completion at checkpoint 24: about 23% of the full port and 35% of the batter-game milestone.** These are engineering estimates of implementation and integration effort. The full-port estimate weights all rows below. The batter-game estimate weights the four rows from pitching through match flow, which account for 45% of the full scope. Test case counts measure coverage of individual routines. An entire nine-inning game has yet to pass an end-to-end test.
 
 | Milestone | Share of full port | Estimated complete | What works and what is next |
 | --- | ---: | ---: | --- |
@@ -61,12 +69,12 @@ To see the two-out decision with the same seed, start a fresh process and take t
 | Graphics, startup and menus | 10% | 30% | Sprite decoding, title-state transitions, a menu preview and two batting views work. The menu still needs to launch a match. |
 | Pitching and pitch judgment | 8% | 65% | The port reproduces curve geometry, release positions, camera projection, strike-zone checks and ordinary calls. Pitcher AI, delivery animation and live speed modifiers remain. |
 | Batting and contact | 6% | 50% | Two batters can take or swing with recovered timing, matchup abilities, original frames and batted-ball paths. Other roster matchups, bunts and special swings remain. |
-| Fielding and baserunning | 16% | 27% | Native C advances up to four runners on a walk and resolves arrivals at each base and home plate. It moves each runner independently on supported solo and two-run home runs and resolves force outs at second and first on one occupied-base grounder. The build records fielder decisions and throws. Other occupied-base hits and runner controls remain open. |
-| Rosters, opposing turns and match flow | 15% | 19% | Practice tracks the first-inning score from solo and two-run home runs and repeated bases-loaded walks. Singles, strikeouts and one double play carry the correct outs and runners forward or end the half. Full lineups, scoring across innings and opposing turns remain open. |
+| Fielding and baserunning | 16% | 28% | Native C advances up to four runners on a walk and resolves arrivals at each base and home plate. It moves each runner independently on supported solo and two-run home runs and resolves force outs at second and first on one occupied-base grounder. The build records fielder decisions and throws. Other occupied-base hits and runner controls remain open. |
+| Rosters, opposing turns and match flow | 15% | 20% | Practice tracks the first-inning score from solo and two-run home runs and repeated bases-loaded walks. Singles, strikeouts and one double play carry the correct outs and runners forward or end the half. Full lineups, scoring across innings and opposing turns remain open. |
 | Original game modes, saves and progression | 28% | 0% | The currency encoding and optional grant have isolated tests. Playable modes, team progression and save/load integration remain. |
 | Audio, input, presentation and release testing | 12% | 0% | Practice uses Windows keyboard and mouse controls. Game audio, final presentation and release compatibility testing remain. |
 
-The next acceptance test is a walk followed by a two-run home run. Check the runner's starting position after ball four, the timing of both runs and the next pitch for each practice batter. Opposing turns, inning changes and a complete game remain open.
+The next acceptance test is two walks followed by a three-run home run. Each runner must score in the original order, with empty bases and the same out count on the next pitch. Opposing turns, inning changes and a complete game remain open.
 
 ## Implementation and verification
 
@@ -74,7 +82,7 @@ The Windows gameplay and renderer are C11 using Win32 and GDI. Python extracts t
 
 The solo home-run comparison covers both batters, three directions and all three starting out counts. It checks 2,916 defense frames and the next pitch after each of 18 plays. The Windows test swings with seed 7 and follows Ara through Medica's first called strike. The Windows score display stands in for the Android celebration. Later variants of the same direction remain unresolved.
 
-The two-run comparison covers nine plays and 1,656 frames. Medica must follow Ara's first group 4 single with the first home-run variant in one of the three directions. The test checks both runner paths, the minimap, the two score changes and the third batter's first pitch. Other occupied-base home runs remain unresolved.
+The two-run comparison covers 27 plays and 4,932 frames. Nine follow Ara's first group 4 single. Another 18 follow a walk with both batting orders, three directions and all three starting out counts. Each case uses the first home-run variant in its direction. The test checks both runner paths, the minimap, the two score changes and the third batter's first pitch. Other occupied-base home runs remain unresolved.
 
 Across 100 walks and 4,649 defensive frames, the tests cover all 30 combinations of practice batters and forced runners, including the 16 bases-loaded combinations. They check positions, base occupancy, minimap draws, scores, outs and the next pitch against the APK. The Windows keyboard test takes five walks, then checks a 2-0 score and a called strike for the sixth batter.
 
@@ -92,4 +100,4 @@ The batting build uses a fixed matchup and a 20 ms display step. For all 1,232 s
 | `verify_windows.py` | Build and verification entry point; detailed results go into `build/` |
 | `source/CHECKPOINT-*.md` | Recovery notes, original routine addresses and test boundaries |
 
-The most recent recovery notes cover [two-run home runs](source/CHECKPOINT-23.md), [solo home runs](source/CHECKPOINT-22.md), [bases-loaded walks and scoring](source/CHECKPOINT-21.md), [walks and forced advancement](source/CHECKPOINT-20.md), [the double play and two-out throw](source/CHECKPOINT-19.md), [safe at first and the next pitch](source/CHECKPOINT-18.md), [ground outs and native collision](source/CHECKPOINT-17.md), [fielding and the next batter](source/CHECKPOINT-16.md), [ball flight and foul judgment](source/CHECKPOINT-15.md), [swing timing and contact selection](source/CHECKPOINT-14.md), [batter artwork and handedness](source/CHECKPOINT-13.md), and [taken-pitch plate appearances](source/CHECKPOINT-12.md).
+The most recent recovery notes cover [home runs after walks](source/CHECKPOINT-24.md), [two-run home runs](source/CHECKPOINT-23.md), [solo home runs](source/CHECKPOINT-22.md), [bases-loaded walks and scoring](source/CHECKPOINT-21.md), [walks and forced advancement](source/CHECKPOINT-20.md), [the double play and two-out throw](source/CHECKPOINT-19.md), [safe at first and the next pitch](source/CHECKPOINT-18.md), [ground outs and native collision](source/CHECKPOINT-17.md), [fielding and the next batter](source/CHECKPOINT-16.md), [ball flight and foul judgment](source/CHECKPOINT-15.md), [swing timing and contact selection](source/CHECKPOINT-14.md), [batter artwork and handedness](source/CHECKPOINT-13.md), and [taken-pitch plate appearances](source/CHECKPOINT-12.md).
