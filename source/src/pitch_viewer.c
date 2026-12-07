@@ -11,6 +11,7 @@
 #include "force_play.h"
 #include "home_run.h"
 #include "ball_motion.h"
+#include "trajectory.h"
 #include <string.h>
 #include <stdlib.h>
 #include "pitch_records.h"
@@ -26,6 +27,7 @@ static int taking, aim, pitch_number, last_call;
 static DWORD judge_started, swing_started, contact_started;
 static unsigned variant_order[24];
 static BS2Flight flight;
+static BS2Point3 flight_path[BS2_TRAJECTORY_LIMIT];
 static BS2MovingBall moving_ball;
 static unsigned motion_ticks;
 static const unsigned char *flight_data;
@@ -168,7 +170,7 @@ static void update_appearance(void) {
   at_bat.play[0x11]=(uint8_t)(contact_pattern!=BS2_SWING_MISS);
   if(at_bat.play[0x11]){
    unsigned order=variant_order[contact_pattern];
-   if(bs2_open_flight(flight_data,flight_size,contact_pattern,&variant_order[contact_pattern],&flight)){
+   if(bs2_generate_flight(flight_data,flight_size,contact_pattern,&variant_order[contact_pattern],flight_path,&flight)){
     ready=0; phase=AIM; return;
    }
    is_ground=contact_pattern>=3 && contact_pattern<=5;

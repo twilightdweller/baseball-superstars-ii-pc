@@ -1,11 +1,12 @@
-"""Materialize the original batting-view trajectory buffers for the fixed stadium."""
+"""Extract launch inputs for Windows and full trajectory buffers for verification."""
 import io
 from pathlib import Path
 import struct
 import sys
 import zipfile
 from arm_reference import ArmReference
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R10, UC_ARM_REG_SP,
+                               UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 from extract_figure import decode
 
 FIGURE, POINTS, FENCE, PATTERNS, GAME, SOURCE, SCREEN = range(0x400000, 0x470000, 0x10000)
@@ -83,15 +84,64 @@ def untouched_foul(arm, group, index):
     return arm.cpu.mem_read(PLAY+0x1c, 1)[0]
 
 
+class LaunchInputs:
+    # CalcTrajectory's batting-view launch and the stadium responses that
+    # still depend on CheckTrajectory and the original random state.
+    def __init__(self, arm):
+        self.active = False
+        self.output = bytearray(b'BL01'+bytes(24*8))
+        self.events = bytearray()
+        self.launch = None
+        assert struct.unpack('<5i', arm.cpu.mem_read(0x1ec538, 20)) == (2569011, 2621, 78643, 78643, 786432)
+        arm.hook(0xb6d40, self.start)
+        for pc in (0xb7174, 0xb6fd2, 0xb7336):
+            arm.hook(pc, self.response)
+
+    def start(self, cpu, pc, size, context):
+        if not self.active:
+            return
+        assert self.launch is None
+        assert cpu.reg_read(UC_ARM_REG_R0) == BALL and cpu.reg_read(UC_ARM_REG_R1) == 0
+        self.launch = struct.pack('<II', cpu.reg_read(UC_ARM_REG_R2), cpu.reg_read(UC_ARM_REG_R3))
+        self.launch += bytes(cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 16))
+
+    def response(self, cpu, pc, size, context):
+        if not self.active:
+            return
+        if pc != 0xb7336 and not cpu.reg_read(UC_ARM_REG_R0):
+            return
+        kind = {0xb7174: 1, 0xb6fd2: 2, 0xb7336: 3}[pc]
+        sp = cpu.reg_read(UC_ARM_REG_SP)
+        self.events.extend(struct.pack('<II', cpu.reg_read(UC_ARM_REG_R10), kind))
+        # A random rebound only supplies a new velocity. A fence reflection
+        # can also move the collision point and retry the same sample.
+        self.events.extend(bytes(12) if kind == 3 else cpu.mem_read(sp+0x170, 12))
+        self.events.extend(cpu.mem_read(sp+0x17c, 12))
+
+    def group(self, group, count):
+        self.table = len(self.output)
+        struct.pack_into('<II', self.output, 4+8*group, count, self.table)
+        self.output.extend(bytes(count*4))
+
+    def store(self, order, foul):
+        assert self.launch is not None and len(self.launch) == 24 and len(self.events) % 32 == 0
+        struct.pack_into('<I', self.output, self.table+order*4, len(self.output))
+        self.output.extend(self.launch + struct.pack('<II', foul, len(self.events)//32) + self.events)
+        self.launch = None
+        self.events.clear()
+
+
 def extract(apk, destination):
     with zipfile.ZipFile(apk) as archive:
         arm = stadium(archive)
     setup_field(arm)
+    launches = LaunchInputs(arm)
     # Group descriptors -> array of variant descriptors -> aligned Q18 XYZ samples.
     output = bytearray(24*8)
     paths = samples = 0
     for group in NORMAL_GROUPS:
         count = arm.word(PATTERNS+4+28*group)
+        launches.group(group, count)
         table = len(output)
         struct.pack_into('<II', output, 8*group, count, table)
         output.extend(bytes(16*count))
@@ -102,14 +152,21 @@ def extract(apk, destination):
                 raise ValueError(f'Invalid original pattern order {group}/{order}/{index}')
             indices.add(index)
             launch_seed = arm.word(0x2fd35c)
+            launches.active = True
             data = trajectory(arm, group, index)
+            launches.active = False
             foul = untouched_foul(arm, group, index)
+            launches.store(order, foul)
             struct.pack_into('<IIII', output, table+16*order, len(data)//12, len(output), launch_seed, foul)
             output.extend(data)
             arm.call(0x9554c, PATTERNS, group)
             paths += 1
             samples += len(data)//12
         assert arm.word(PATTERNS+(0xc2+group)*4) == 0
+    inputs = destination.with_name('batting-launch.bin')
+    temp = inputs.with_suffix('.tmp')
+    temp.write_bytes(launches.output)
+    temp.replace(inputs)
     temp = destination.with_suffix('.tmp')
     temp.write_bytes(output)
     temp.replace(destination)

@@ -14,7 +14,7 @@ python verify_windows.py
 .\Play-At-Bat.cmd
 ```
 
-For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\BaseballSuperstarsII.apk"`. The tested APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`. The build extracts artwork and trajectories from that file and embeds them in the Windows executable.
+For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\BaseballSuperstarsII.apk"`. The tested APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`. The build embeds artwork, batting launch inputs and fielding data from that file. Windows calculates the batting-view flight after contact.
 
 | Control | Batting practice | Pitch browser |
 | --- | --- | --- |
@@ -70,14 +70,14 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Milestones
 
-**Estimated completion at checkpoint 25: about 24% of the full port and 36% of the batter-game milestone.** These are engineering estimates of implementation and integration effort. The full-port estimate weights all rows below. The batter-game estimate weights the four rows from pitching through match flow, which account for 45% of the full scope. Test case counts measure coverage of individual routines. An entire nine-inning game has yet to pass an end-to-end test.
+**Estimated completion at checkpoint 26: about 24% of the full port and 37% of the batter-game milestone.** These are engineering estimates of implementation and integration effort. The full-port estimate weights all rows below. The batter-game estimate weights the four rows from pitching through match flow, which account for 45% of the full scope. Test case counts measure coverage of individual routines. An entire nine-inning game has yet to pass an end-to-end test.
 
 | Milestone | Share of full port | Estimated complete | What works and what is next |
 | --- | ---: | ---: | --- |
 | Windows build and original-code verification | 5% | 90% | MSVC builds a standalone executable. Tests run against the APK's ARM library and drive the Windows UI. Clean-machine verification remains. |
 | Graphics, startup and menus | 10% | 30% | Sprite decoding, title-state transitions, a menu preview and two batting views work. The menu still needs to launch a match. |
 | Pitching and pitch judgment | 8% | 65% | The port reproduces curve geometry, release positions, camera projection, strike-zone checks and ordinary calls. Pitcher AI, delivery animation and live speed modifiers remain. |
-| Batting and contact | 6% | 50% | Two batters can take or swing with recovered timing, matchup abilities, original frames and batted-ball paths. Other roster matchups, bunts and special swings remain. |
+| Batting and contact | 6% | 60% | Two batters can take or swing with recovered timing, matchup abilities, original frames and native ball physics. Other roster matchups, bunts and special swings remain. |
 | Fielding and baserunning | 16% | 30% | Native C advances up to four runners on a walk and resolves arrivals at each base and home plate. It moves each runner independently on supported home runs, including grand slams, and resolves force outs at second and first on one occupied-base grounder. The build records fielder decisions and throws. Other occupied-base hits and runner controls remain open. |
 | Rosters, opposing turns and match flow | 15% | 21% | Practice tracks the first-inning score from home runs and repeated bases-loaded walks. Singles, strikeouts and one double play carry the correct outs and runners forward or end the half. Full lineups, scoring across innings and opposing turns remain open. |
 | Original game modes, saves and progression | 28% | 0% | The currency encoding and optional grant have isolated tests. Playable modes, team progression and save/load integration remain. |
@@ -88,6 +88,12 @@ The next acceptance test is a fly ball with a runner on first. Verify the catch,
 ## Implementation and verification
 
 The Windows gameplay and renderer are C11 using Win32 and GDI. Python extracts the APK data, builds the native targets, and compares their behavior against individual original ARM routines running in Unicorn. The Windows executable runs independently of Python, Unicorn and Android.
+
+After a full build, use the following shortcut to recompile the ball physics and compare every batting trajectory with the local reference data. This skips extraction, live ARM comparisons and the viewer. Run the full verification after changing the APK or extractor.
+
+```powershell
+python verify_windows.py --quick-flight
+```
 
 The solo home-run comparison covers both batters, three directions and all three starting out counts. It checks 2,916 defense frames and the next pitch after each of 18 plays. The Windows test swings with seed 7 and follows Ara through Medica's first called strike. The Windows score display stands in for the Android celebration. Later variants of the same direction remain unresolved.
 
@@ -101,7 +107,9 @@ The occupied-base test compares six original plays across all three starting out
 
 The earlier comparisons cover 39 ground outs, 15 safe finishes, 24 fly outs, 6,518 original collision calls and 53,906 batted-ball motion updates. In all 15 safe finishes, the original runner and the native runner stayed on first through the following batter's first pitch.
 
-The batting build uses a fixed matchup and a 20 ms display step. For all 1,232 supported stadium trajectories, the build records the original generator's output, including fence rebounds for its recorded random state. Native C advances the ball through those positions. For fielding, the build runs the nine original fielder AIs and the batter-runner, collecting their minimap draws, candidate collision inputs, throw timing and each batter's starting position, destination and speed. On supported grounders, Windows moves the runners each tick and checks whether a fielder receives the ball before the forced runner reaches the bag. The stored ending guards against displaying a minimap for a different result. Pursuit and throw generation still run at extraction time. The practice lineup alternates the two batters.
+The batting build uses a fixed matchup and a 20 ms display step. Native C generates the batting-view path from the original launch position and velocity. Across 1,232 variants, 950 need only those inputs, 196 also use an extracted fence reflection and 86 use extracted rebound velocities. The original foul verdict remains a build input. The solver matched all 51,442 positions and three additional launches with altered velocities. Arbitrary stadium collisions and random seeds remain open.
+
+For fielding, the build runs the nine original fielder AIs and the batter-runner, collecting their minimap draws, candidate collision inputs, throw timing and each batter's starting position, destination and speed. On supported grounders, Windows moves the runners each tick and checks whether a fielder receives the ball before the forced runner reaches the bag. The stored ending guards against displaying a minimap for a different result. Pursuit and throw generation still run at extraction time. The practice lineup alternates the two batters.
 
 | Location | Contents |
 | --- | --- |
@@ -111,4 +119,4 @@ The batting build uses a fixed matchup and a 20 ms display step. For all 1,232 s
 | `verify_windows.py` | Build and verification entry point; detailed results go into `build/` |
 | `source/CHECKPOINT-*.md` | Recovery notes, original routine addresses and test boundaries |
 
-The most recent recovery notes cover [three-run homers and grand slams](source/CHECKPOINT-25.md), [home runs after walks](source/CHECKPOINT-24.md), [two-run home runs](source/CHECKPOINT-23.md), [solo home runs](source/CHECKPOINT-22.md), [bases-loaded walks and scoring](source/CHECKPOINT-21.md), [walks and forced advancement](source/CHECKPOINT-20.md), [the double play and two-out throw](source/CHECKPOINT-19.md), [safe at first and the next pitch](source/CHECKPOINT-18.md), [ground outs and native collision](source/CHECKPOINT-17.md), [fielding and the next batter](source/CHECKPOINT-16.md), [ball flight and foul judgment](source/CHECKPOINT-15.md), [swing timing and contact selection](source/CHECKPOINT-14.md), [batter artwork and handedness](source/CHECKPOINT-13.md), and [taken-pitch plate appearances](source/CHECKPOINT-12.md).
+The most recent recovery notes cover [native ball physics](source/CHECKPOINT-26.md), [three-run homers and grand slams](source/CHECKPOINT-25.md), [home runs after walks](source/CHECKPOINT-24.md), [two-run home runs](source/CHECKPOINT-23.md), [solo home runs](source/CHECKPOINT-22.md), [bases-loaded walks and scoring](source/CHECKPOINT-21.md), [walks and forced advancement](source/CHECKPOINT-20.md), [the double play and two-out throw](source/CHECKPOINT-19.md), [safe at first and the next pitch](source/CHECKPOINT-18.md), [ground outs and native collision](source/CHECKPOINT-17.md), [fielding and the next batter](source/CHECKPOINT-16.md), [ball flight and foul judgment](source/CHECKPOINT-15.md), [swing timing and contact selection](source/CHECKPOINT-14.md), [batter artwork and handedness](source/CHECKPOINT-13.md), and [taken-pitch plate appearances](source/CHECKPOINT-12.md).

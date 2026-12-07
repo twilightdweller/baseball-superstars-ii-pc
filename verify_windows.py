@@ -22,6 +22,8 @@ BUILD = ROOT / 'build'
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apk', type=Path, default=ROOT / 'baseball-superstars-ii.apk')
+    parser.add_argument('--quick-flight', action='store_true',
+                        help='Build just ball physics and compare with the last extracted paths. Skips live ARM tests.')
     args = parser.parse_args()
     apk = args.apk.resolve()
     BUILD.mkdir(exist_ok=True)
@@ -63,7 +65,7 @@ def main():
             resource_file.write_text(''.join(
                 f'{index} BITMAP "{(BUILD / bmp).as_posix()}"\n'
                 for index, bmp in enumerate(bitmap_names, 101)) +
-                f'106 RCDATA "{(BUILD / "batted-flight.bin").as_posix()}"\n'
+                f'106 RCDATA "{(BUILD / "batting-launch.bin").as_posix()}"\n'
                 f'107 RCDATA "{(BUILD / "fly-outs.bin").as_posix()}"\n'
                 f'108 RCDATA "{(BUILD / "ground-outs.bin").as_posix()}"\n'
                 f'109 RCDATA "{(BUILD / "double-plays.bin").as_posix()}"\n'
@@ -82,9 +84,18 @@ def main():
                           'if errorlevel 1 exit /b 1\n' + compile_resources + subprocess.list2cmdline(command) + '\n')
         return run('build-' + name, ['cmd.exe', '/d', '/c', str(script)])
 
+    if args.quick_flight:
+        if not all((BUILD / name).is_file() for name in ('batted-flight.bin', 'batting-launch.bin')):
+            parser.error('Run the full build first to extract the batting references.')
+        sources = ['src/' + name + '.c' for name in ('trajectory', 'ball_motion', 'batted_flight', 'pitch_curve')]
+        if not compile_target('bs2-flight-check', sources, dll=True):
+            return 1
+        return 0 if run('cached-flight', [sys.executable, 'test_batted_flight.py', '--cached',
+                                        str(BUILD / 'bs2-flight-check.dll'), str(BUILD / 'batted-flight.bin')]) else 1
+
     viewer = ['src/' + name + '.c' for name in
               ['pitch_viewer', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
-               'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'ball_motion']]
+               'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
     libraries = {
         'currency': ['currency'], 'state': ['state'], 'title-flow': ['title_flow'],
         'graphics': ['graphics'], 'pitch-curve': ['pitch_curve'], 'projection': ['projection'],
@@ -92,7 +103,7 @@ def main():
         'camera': ['camera', 'projection'],
         'pitch-rules': ['pitch_rules'],
         'pitch-flow': ['pitch_flow'],
-        'taken-pitch': ['ball_motion', 'walk', 'home_run', 'force_play', 'ground_out', 'fly_out', 'batted_flight', 'batting', 'taken_pitch', 'pitch_rules', 'pitch_flow', 'pitch_scene', 'projection', 'camera', 'pitch_path', 'pitch_curve'],
+        'taken-pitch': ['trajectory', 'ball_motion', 'walk', 'home_run', 'force_play', 'ground_out', 'fly_out', 'batted_flight', 'batting', 'taken_pitch', 'pitch_rules', 'pitch_flow', 'pitch_scene', 'projection', 'camera', 'pitch_path', 'pitch_curve'],
     }
     built_libraries = set()
     for name, sources in libraries.items():
