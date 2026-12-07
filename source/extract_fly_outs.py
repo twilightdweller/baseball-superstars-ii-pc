@@ -16,6 +16,9 @@ RUNNERS, RUNNER_MGR = 0x570000, 0x580000
 FLOW, STATS = 0x5b0000, 0x550000
 # Small fixed practice set. Other variants have no fielding result in the viewer.
 ORDERS = range(3)
+# Two shuffled single patterns are caught before the first bounce.
+LINE_OUTS = {(15, 1), (17, 1)}
+FLY_VARIANTS = [(group, order) for group in range(3) for order in ORDERS] + sorted(LINE_OUTS)
 # group, variant order, batter, starting outs, fielder slot, catch, out, defense end (1-based ticks).
 RECORD = struct.Struct('<8B')
 
@@ -231,16 +234,15 @@ def extract(apk, flights, destination):
     records = []
     maps = bytearray()
     with zipfile.ZipFile(apk) as archive:
-        for group in range(3):
-            for order in ORDERS:
-                seed = seed_for(flights, group, order)
-                for batter in (0, 1):
-                    for outs in range(3):
-                        result = play(archive, group, order, batter, outs, seed, capture=True)
-                        if result:
-                            record, frames = result
-                            records.append((RECORD.pack(*record), len(maps)))
-                            maps.extend(frames)
+        for group, order in FLY_VARIANTS:
+            seed = seed_for(flights, group, order)
+            for batter in (0, 1):
+                for outs in range(3):
+                    result = play(archive, group, order, batter, outs, seed, capture=True)
+                    if result:
+                        record, frames = result
+                        records.append((RECORD.pack(*record), len(maps)))
+                        maps.extend(frames)
     if not records:
         raise ValueError('No ordinary fly outs observed')
     temp = destination.with_suffix('.tmp')

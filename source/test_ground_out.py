@@ -7,7 +7,7 @@ from first_base_pitch_reference import compare_first_pitch, original_first_pitch
 import sys
 import zipfile
 
-from extract_ground_outs import ORDERS, QUERY, ground_play, seed_for
+from extract_ground_outs import LINE_OUTS, ORDERS, QUERY, ground_play, seed_for
 
 
 class AtBat(C.Structure):
@@ -112,8 +112,10 @@ cases = safe = ticks = attempts = 0
 first_pitches = set()
 scene = (Path(__file__).parent/'figure-assets'/'bb2011_480x320.bin').read_bytes()
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    for group in (3, 4, 5):
+    for group in (3, 4, 5, 15, 16, 17):
         for order in ORDERS:
+            if (group, order) in LINE_OUTS:
+                continue
             for batter in (0, 1):
                 for outs in range(3):
                     seed = seed_for(flights, group, order)
@@ -169,7 +171,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
                     # A delayed paint can jump over the pickup and throw. The same queries must run.
                     skipped, fresh = Defense(), batter_at_plate(outs)
                     assert step(C.byref(fresh), C.byref(skipped), C.byref(g), data, len(data), f.end) == state
-                    # Remove the first baseman's reach. A recorded out tick alone must never add an out.
+                    # Remove the receiving fielder's reach. A recorded tick cannot settle the play.
                     broken = bytearray(data)
                     for j in range(g.query_count):
                         pos = g.query_offset+j*QUERY.size
@@ -178,6 +180,16 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
                     missed, fresh = Defense(), batter_at_plate(outs)
                     assert step(C.byref(fresh), C.byref(missed), C.byref(g), bytes(broken), len(broken), f.end) == -1
                     assert missed.pickup == f.pickup and not missed.received and fresh.play[6] == outs
+                    # Dropping an intermediate recovery must also prevent the final throw.
+                    for j in range(g.query_count):
+                        pos = g.query_offset+j*QUERY.size
+                        if data[pos+1] == 2:
+                            broken = bytearray(data)
+                            broken[pos+2] = 1
+                            missed, fresh = Defense(), batter_at_plate(outs)
+                            assert step(fresh, missed, g, bytes(broken), len(broken), f.end) == -1
+                            assert not missed.received and fresh.play[6] == outs
+                            break
                     # Reverse the race while leaving the reference ending and minimap unchanged.
                     beaten = bytearray(data)
                     struct.pack_into('<i', beaten, f.offset-4, 1 if was_safe else 500)

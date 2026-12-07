@@ -34,6 +34,11 @@ static const unsigned char *flight_data;
 static size_t flight_size, fly_size;
 static const uint8_t *fly_data;
 static BS2FlyOut field;
+static BS2OccupiedFly occupied_fly;
+static BS2FlyState fly_state;
+static const uint8_t *occupied_fly_data;
+static size_t occupied_fly_size;
+static int is_occupied_fly;
 static BS2GroundPlay ground;
 static BS2GroundDefense ground_defense;
 static const uint8_t *ground_data;
@@ -173,21 +178,35 @@ static void update_appearance(void) {
    if(bs2_generate_flight(flight_data,flight_size,contact_pattern,&variant_order[contact_pattern],flight_path,&flight)){
     ready=0; phase=AIM; return;
    }
-   is_ground=contact_pattern>=3 && contact_pattern<=5;
-   is_force=is_homer=0;
+   is_ground=(contact_pattern>=BS2_GROUND_OUT && contact_pattern<BS2_GROUND_OUT+3) ||
+             (contact_pattern>=BS2_SINGLE && contact_pattern<BS2_DOUBLE);
+   is_occupied_fly=is_force=is_homer=0;
+   unsigned slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
+   unsigned occupied=0;
+   while(occupied<3 && slots[occupied])++occupied;
+   /* Accept only the consecutive walks and alternating lineup used in the
+      ARM comparisons. Slot nine can wrap to another copy of the same player. */
+   int supported=!occupied || consecutive_walks==occupied || (occupied==1 && ara_single);
+   for(unsigned i=0;i<3;++i){
+    if(i<occupied && slot_preset(slots[i])!=(i%2?preset:3-preset))supported=0;
+    if(i>=occupied && slots[i])supported=0;
+   }
+   if(occupied && !is_ground && contact_pattern<BS2_HOME_RUN){
+    for(unsigned i=0;i<occupied;++i)
+     if(slots[i]!=(at_bat.batting_slot+8u-i)%9+1)supported=0;
+   }
    if(contact_pattern>=BS2_HOME_RUN){
-    unsigned slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
-    unsigned occupied=0;
-    while(occupied<3 && slots[occupied])++occupied;
-    /* Accept only the consecutive walks and alternating lineup used in the
-       ARM comparisons. Slot nine can wrap to another copy of the same player. */
-    int supported=!occupied || consecutive_walks==occupied || (occupied==1 && ara_single);
-    for(unsigned i=0;i<3;++i){
-     if(i<occupied && slot_preset(slots[i])!=(i%2?preset:3-preset))supported=0;
-     if(i>=occupied && slots[i])supported=0;
-    }
     have_field=supported?bs2_find_home_run(homer_data,homer_size,contact_pattern,order,preset==1,occupied,&homer):0;
     if(have_field==1){is_homer=1;homer_state=(BS2HomeRunState){0};}
+   }
+   else if(occupied && !is_ground){
+    have_field=supported?bs2_find_occupied_fly(occupied_fly_data,occupied_fly_size,contact_pattern,
+        order,preset==1,at_bat.play[6],occupied,ara_single,&occupied_fly):0;
+    if(have_field==1){
+     field=occupied_fly.field;
+     fly_state=(BS2FlyState){0};
+     is_occupied_fly=1;
+    }
    }
    else if(at_bat.second_base_slot || at_bat.third_base_slot)have_field=0;
    else if(at_bat.first_base_slot){
@@ -203,6 +222,11 @@ static void update_appearance(void) {
     have_field=bs2_find_ground_play(ground_data,ground_size,contact_pattern,order,preset==1,at_bat.play[6],&ground);
     ground_defense=(BS2GroundDefense){0};
     if(have_field==1)field=ground.field;
+    else if(!have_field && contact_pattern>=BS2_SINGLE){
+     /* Some single patterns are caught in flight before the first bounce. */
+     have_field=bs2_find_fly_out(fly_data,fly_size,contact_pattern,order,preset==1,at_bat.play[6],&field);
+     if(have_field==1)is_ground=0;
+    }
    }else have_field=bs2_find_fly_out(fly_data,fly_size,contact_pattern,order,preset==1,at_bat.play[6],&field);
    if(have_field<0){ready=0;phase=AIM;return;}
    if(bs2_start_ball(&moving_ball,&flight)){ready=0;phase=AIM;return;}
@@ -239,6 +263,8 @@ static void update_appearance(void) {
   if(is_homer)next=bs2_step_home_run(&at_bat,&homer_state,&homer,field_tick);
   else if(is_force)next=bs2_step_force_play(&at_bat,&force_defense,&force_play,force_data,force_size,field_tick);
   else if(is_ground)next=bs2_step_ground_play(&at_bat,&ground_defense,&ground,ground_data,ground_size,field_tick);
+  else if(is_occupied_fly)next=bs2_step_occupied_fly(&at_bat,&fly_state,&occupied_fly,
+                                                     occupied_fly_data,occupied_fly_size,field_tick);
   else next=bs2_step_fly_out(&at_bat,&field,field_tick);
   if(next<0){ready=0;phase=AIM;}
   else if(next)phase=FIELD_COMPLETE;
@@ -278,6 +304,8 @@ static void update_title(HWND window) {
  else if(phase==CONTACT)describe_contact(detail,sizeof(detail));
  if(phase==FIELD_COMPLETE){
   const char *play=is_homer?homer_name[homer.occupied]:is_force?(force_play.second_tick?"Out at second and first":"Out at first"):fielders[field.fielder];
+  if(is_occupied_fly && occupied_fly.score_tick)play="Sacrifice fly";
+  else if(is_occupied_fly && field.out_tick<field.catch_tick)play="Infield fly";
   if(is_ground && !is_force)play=at_bat.first_base_slot?"Reached first":"Out at first";
   snprintf(detail,sizeof(detail),"%s | %s",play,at_bat.play[6]==3?"Side retired":"Next batter ready");
  }
@@ -304,6 +332,7 @@ static void draw_defense_map(unsigned tick) {
  const uint8_t *commands;
  const uint8_t *map_data=is_ground?ground_data:fly_data;
  size_t map_size=is_ground?ground_size:fly_size;
+ if(is_occupied_fly){map_data=occupied_fly_data;map_size=occupied_fly_size;}
  if(is_force){map_data=force_data;map_size=force_size;}
  int count;
  if(phase==WALKING || phase==WALK_COMPLETE)
@@ -420,12 +449,21 @@ static void render(void){
     if(force_defense.possessions==3)action="Out at first. Double play.";
     snprintf(info,sizeof(info),"%s",action);
    }else if(is_ground){
-    if(ground_defense.received_tick)snprintf(info,sizeof(info),"%s",
+    if(contact_pattern>=BS2_SINGLE && at_bat.first_base_slot)
+     snprintf(info,sizeof(info),"Safe at first. %s",ground_defense.received_tick?"Throw received.":"Ball in play.");
+    else if(ground_defense.received_tick)snprintf(info,sizeof(info),"%s",
       at_bat.first_base_slot?"The runner beat the throw to first.":"First baseman received the throw. Out at first.");
+    else if(contact_pattern>=BS2_SINGLE)snprintf(info,sizeof(info),"%s",
+         tick>=ground.throw_tick?"Throw in progress.":ground_defense.pickup_tick?"Ball fielded.":"Fielders tracking the ball.");
     else if(tick>=ground.throw_tick)snprintf(info,sizeof(info),"%s throws to first.",fielders[field.fielder]);
     else snprintf(info,sizeof(info),"%s %s the ground ball.",fielders[field.fielder],
       ground_defense.pickup_tick?"fielded":"tracking");
-   }else snprintf(info,sizeof(info),"%s%s",fielders[field.fielder],tick>=field.catch_tick?" caught the fly ball.":" tracking the ball.");
+   }else if(is_occupied_fly && occupied_fly.score_tick && tick>=occupied_fly.score_tick)
+    snprintf(info,sizeof(info),"Sacrifice fly. Runner scores from third.");
+   else if(is_occupied_fly && field.out_tick<field.catch_tick && tick>=field.out_tick)
+    snprintf(info,sizeof(info),"Infield fly. Batter out. %s%s",fielders[field.fielder],
+             tick>=field.catch_tick?" caught the ball.":" tracking the ball.");
+   else snprintf(info,sizeof(info),"%s%s",fielders[field.fielder],tick>=field.catch_tick?" caught the fly ball.":" tracking the ball.");
    label(12,48,info,RGB(212,223,233));
    if(phase==FIELD_COMPLETE)label(12,66,at_bat.play[6]==3?"Side retired. Space: restart practice":"Space: next batter",RGB(235,241,246));
   }else if(phase==WALKING || phase==WALK_COMPLETE){
@@ -503,6 +541,11 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   homer_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
   homer_size=SizeofResource(instance,raw);
   if(!homer_data || !homer_size)return -1;
+  raw=FindResourceA(instance,MAKEINTRESOURCEA(112),MAKEINTRESOURCEA(10));
+  if(!raw)return -1;
+  occupied_fly_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
+  occupied_fly_size=SizeofResource(instance,raw);
+  if(!occupied_fly_data || !occupied_fly_size)return -1;
   art_dc=CreateCompatibleDC(canvas);
   fields[0]=load_art(instance,FIELD_RIGHT);
   fields[1]=load_art(instance,FIELD_LEFT);

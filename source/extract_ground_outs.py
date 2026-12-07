@@ -1,4 +1,5 @@
 """Extract empty-base ground plays that the original defense resolves at first."""
+from concurrent.futures import ProcessPoolExecutor
 import struct
 import sys
 import zipfile
@@ -6,7 +7,7 @@ from pathlib import Path
 
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP
 from extract_batted_flight import FIGURE
-from extract_fly_outs import (ATT_ENTRY, DEFENSE, ORDERS, PLAY, RUNNERS, RUNNER_MGR, begin_play,
+from extract_fly_outs import (ATT_ENTRY, DEFENSE, LINE_OUTS, ORDERS, PLAY, RUNNERS, RUNNER_MGR, begin_play,
                               minimap, seed_for)
 
 # Common field record, map offset, provisional call, throw release, query count, query offset.
@@ -47,6 +48,12 @@ def observe_contacts(arm, ball, clock):
 
 def ground_play(archive, group, order, batter, outs, seed, slot=0, count=(0, 0), observe=None, after_defense=None):
     arm, ball = begin_play(archive, group, order, batter, outs, seed, slot, count)
+    single_pattern = 15 <= group <= 17
+    if single_pattern:
+        # Recovery after a deflection reads the active pitch context.
+        from first_base_pitch_reference import prepare_pitch_judge
+        prepare_pitch_judge(arm)
+        arm.cpu.mem_write(PLAY+0x11, bytes([1]))
     # IsArrive maps the batter-runner's target index 1 to stadium point 10.
     base_buffer = 0x5ee000
     arm.call(0x95c7c, base_buffer, FIGURE, 10)
@@ -63,7 +70,7 @@ def ground_play(archive, group, order, batter, outs, seed, slot=0, count=(0, 0),
     def hold(cpu, pc, size, context):
         who = arm.word(cpu.reg_read(arm.regs[0])+0x14)
         holds.append((tick, who, contacts.get((tick, who))))
-        if who == 2:
+        if who == 2 or single_pattern:
             runner = arm.word(RUNNERS)
             if arm.word(runner+0x7c) == 1:
                 races[tick] = bytes(cpu.mem_read(runner+0x20, 24)) + first_base
@@ -104,16 +111,22 @@ def ground_play(archive, group, order, batter, outs, seed, slot=0, count=(0, 0),
     else:
         raise RuntimeError(f'Defense did not end: group {group}, order {order}, batter {batter}, outs {outs}')
 
-    # Require the batter-runner, first baseman, and original force-out call site.
-    if len(holds) != 2 or len(releases) != 1 or len(judgments) > 1:
+    # A single pattern may finish on a return throw to another infielder,
+    # a relay, or a recovery by the original fielder after a deflection.
+    if len(holds) < 2 or not releases or len(judgments) > 1:
         return None, states
-    (pickup, fielder, pickup_site), (received, receiver, receive_site) = holds
+    if not single_pattern and (len(holds) != 2 or len(releases) != 1):
+        return None, states
+    pickup, fielder, pickup_site = holds[0]
+    received, receiver, receive_site = holds[-1]
     if not pickup_site or not receive_site or received not in races:
         return None, states
-    if receiver != 2 or (judgments and judgments[0] != (received, receiver, arm.word(RUNNERS), 2, 0xa111b)):
+    if (not single_pattern or judgments) and receiver != 2:
+        return None, states
+    if judgments and judgments[0] != (received, receiver, arm.word(RUNNERS), 2, 0xa111b):
         return None, states
     provisional = next(i for i, state in enumerate(states, 1) if state[1] == 6)
-    thrown, = releases
+    thrown = releases[-1]
     assert 0 < pickup < thrown < received <= tick
     safe = not judgments
     final_call = 6 if safe else 13
@@ -124,15 +137,19 @@ def ground_play(archive, group, order, batter, outs, seed, slot=0, count=(0, 0),
     assert bytes(arm.cpu.mem_read(ATT_ENTRY+0x295, 3))[::2] == bytes((1, (slot+1) % 9))
     assert arm.word(DEFENSE+0x18) == (25 if outs == 2 and not safe else 14)
     assert bytes(arm.cpu.mem_read(PLAY+0x142, 2)) == bytes(2)
+    intermediate = {(when, who, site) for when, who, site in holds[1:-1]}
     queries = bytearray()
     for when, who, site, disabled, args in attempts:
         if when <= pickup and who == fielder and site == pickup_site:
             stage = 0
+        elif (when, who, site) in intermediate:
+            stage = 2
         elif thrown < when <= received and who == receiver and site == receive_site:
             stage = 1
         else:
             continue
         queries.extend(QUERY.pack(when, stage, disabled, *args))
+    assert all(site and (when, who) in contacts for when, who, site in intermediate)
     initial, speed = runs[0][1:3]
     before_receipt = [r for r in runs if r[0] < received]
     # Once safe, the ARM runner stops requesting strides. The native stride
@@ -151,25 +168,29 @@ def ground_play(archive, group, order, batter, outs, seed, slot=0, count=(0, 0),
     return (fields, provisional, thrown, bytes(queries), run, bytes(maps), positions[:received-1], occupants), states
 
 
+def extract_play(args):
+    apk, group, order, batter, outs, seed = args
+    with zipfile.ZipFile(apk) as archive:
+        play, _ = ground_play(archive, group, order, batter, outs, seed)
+    if play is None:
+        raise ValueError(f'Unsupported fielding result for {group}/{order}/{batter}/{outs}')
+    return play[:6]
+
+
 def extract(apk, flights, path):
     records = []
     payload = bytearray()
-    with zipfile.ZipFile(apk) as archive:
-        for group in (3, 4, 5):
-            for order in ORDERS:
-                seed = seed_for(flights, group, order)
-                for batter in (0, 1):
-                    for outs in range(3):
-                        play, _ = ground_play(archive, group, order, batter, outs, seed)
-                        if play is None:
-                            continue
-                        fields, provisional, thrown, queries, run, maps, _, _ = play
-                        qoff = len(payload)
-                        payload.extend(queries)
-                        payload.extend(run)
-                        moff = len(payload)
-                        payload.extend(maps)
-                        records.append((fields, moff, provisional, thrown, len(queries)//QUERY.size, qoff))
+    jobs = [(apk, group, order, batter, outs, seed_for(flights, group, order))
+            for group in (3, 4, 5, 15, 16, 17) for order in ORDERS if (group, order) not in LINE_OUTS
+            for batter in (0, 1) for outs in range(3)]
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        for fields, provisional, thrown, queries, run, maps in pool.map(extract_play, jobs):
+            qoff = len(payload)
+            payload.extend(queries)
+            payload.extend(run)
+            moff = len(payload)
+            payload.extend(maps)
+            records.append((fields, moff, provisional, thrown, len(queries)//QUERY.size, qoff))
     if not records:
         raise ValueError('No ground plays at first observed')
     start = 8 + len(records)*RECORD.size

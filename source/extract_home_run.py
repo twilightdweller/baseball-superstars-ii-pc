@@ -105,7 +105,7 @@ def begin_normal_pitch(arm):
     assert cpu.mem_read(PLAY+0x26, 1)[0] == arm.word(arm.word(0x1f9d44)+0xc0) == 1
 
 
-def occupied_home_run(archive, flights, group, outs=0, *, walked=False, hitter=0, count=1):
+def begin_occupied_contact(archive, flights, group, outs=0, *, walked=False, hitter=0, count=1, order=0, pitch_count=(0, 0)):
     assert 1 <= count <= 3
     if walked:
         lineup = [hitter ^ ((i-count) % 2) for i in range(9)]
@@ -131,9 +131,18 @@ def occupied_home_run(archive, flights, group, outs=0, *, walked=False, hitter=0
     arm.call(0xd7f64, PLAY)
     begin_normal_pitch(arm)
     arm.cpu.mem_write(PLAY+0x11, bytes([1]))
+    arm.cpu.mem_write(PLAY+4, bytes(pitch_count))
+    for _ in range(order):
+        arm.call(0x9554c, PATTERNS, group)
     arm.call(0x163c0c, group, arm.call(0x95510, PATTERNS, group))
-    arm.put(0x2fd35c, seed_for(flights, group, 0))
+    arm.put(0x2fd35c, seed_for(flights, group, order))
     arm.call(0xad114, DEFENSE)
+    return arm, draw, runners
+
+
+def occupied_home_run(archive, flights, group, outs=0, *, walked=False, hitter=0, count=1):
+    arm, draw, runners = begin_occupied_contact(archive, flights, group, outs, walked=walked,
+                                                hitter=hitter, count=count)
     env = prepare_score_display(arm, (0, 0))
     movers = (arm.word(RUNNERS+4*count), *runners)
     routes = {obj: [] for obj in movers}

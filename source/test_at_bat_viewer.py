@@ -117,9 +117,11 @@ ui.SetProcessDPIAware()
 startup = subprocess.STARTUPINFO()
 startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 startup.wShowWindow = 0
-viewer = subprocess.Popen([sys.argv[1], '--fixed-seed'], startupinfo=startup)
+# Use a double for the unresolved-contact artwork checks. Singles now enter fielding.
+viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '854'], startupinfo=startup)
 try:
     hwnd = wait_for(window, 'viewer window')
+    key(ord('T'))
     wait_for(lambda: title() == 'BS2 Pitch Motion', 'default curve viewer')
     # Give DWM an off-screen client surface while keeping the user's focus.
     assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
@@ -457,6 +459,67 @@ try:
         assert viewer.wait(timeout=5) == 0
         print(f'PASS: {verdict} after {walks} walks, every run and next pitch verified.')
     # Seed 22 selects a normal foul on the first timed swing of this matchup.
+    for seed, result, outs, bases in (('1', 'Safe at first', 0, ' | On first: Ara'),
+                                      ('3', 'Ground out', 1, '')):
+        viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', seed], startupinfo=startup)
+        hwnd = wait_for(window, 'single pattern with live fielding')
+        assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+        ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+        time.sleep(0.305)
+        ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+        expected = f'{result} | Balls 0, Strikes 0, Outs {outs} | Complete'
+        wait_for(lambda: expected in title() and title().endswith(bases), expected)
+        key(0x20)
+        wait_for(lambda: ('Slot 2: Medica' + bases) in title(), 'Medica after single pattern')
+        pitch(1, 'Called strike', f'Balls 0, Strikes 1, Outs {outs}', bases=bases)
+        key(0x1b)
+        assert viewer.wait(timeout=5) == 0
+        print(f'PASS: Single pattern ended in {result} and the next pitch matched.')
+    # First shuffled fly after a single, an early infield call, then a scoring tag-up.
+    for seed, walks, opening_out in (('718', 0, 0), ('25', 2, 0), ('8954', 3, 1)):
+        viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', seed], startupinfo=startup)
+        hwnd = wait_for(window, 'occupied fly test')
+        assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+        if opening_out:
+            for code in (ord('T'), 0x26, ord('T')):
+                ui.SendMessageW(hwnd, 0x100, code, 0)
+            wait_for(lambda: 'Pitch 0 | Ready' in title(), 'Medica ready')
+        if opening_out or not walks:
+            ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+            if opening_out:
+                time.sleep(0.305)
+            ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+            result = 'Fly out' if opening_out else 'Safe at first'
+            wait_for(lambda: result in title() and 'Complete' in title(), result)
+            key(0x20)
+            wait_for(lambda: ('Slot 2: Ara' if opening_out else 'Slot 2: Medica') in title(), 'second batter')
+        occupied = ''
+        for slot in range(walks):
+            for _ in range(6):
+                key(0x27)
+            for i in (1, 2, 3):
+                pitch(i, 'Ball', f'Balls {i}, Strikes 0, Outs {opening_out}', bases=occupied)
+            names = ['Ara' if i%2 == 0 else 'Medica' for i in range(slot+1)]
+            occupied = ''.join(f' | On {bag}: {name}' for bag, name in
+                               zip(('first', 'second', 'third'), reversed(names)))
+            pitch(4, 'Walk', f'Balls 4, Strikes 0, Outs {opening_out}', True, occupied)
+            key(0x20)
+            wait_for(lambda: 'Ready | Slot' in title() and occupied in title(), 'walk before catch')
+        ui.SendMessageW(hwnd, 0x100, 0x20, 0)
+        if not walks or opening_out:
+            time.sleep(0.305)
+        ui.SendMessageW(hwnd, 0x100, ord('X'), 0)
+        verdict = {0: 'Third baseman', 2: 'Infield fly', 3: 'Sacrifice fly'}[walks]
+        remaining = {0: ' | On first: Ara', 2: occupied,
+                     3: ' | On first: Ara | On second: Medica | Score 1-0'}[walks]
+        expected = f'Outs {opening_out+1} | Complete | {verdict} | Next batter ready' + remaining
+        wait_for(lambda: expected in title(), expected)
+        key(0x20)
+        wait_for(lambda: 'Ready | Slot' in title() and title().endswith(remaining), 'runners after catch')
+        pitch(1, 'Called strike', f'Balls 0, Strikes 1, Outs {opening_out+1}', bases=remaining)
+        key(0x1b)
+        assert viewer.wait(timeout=5) == 0
+        print(f'PASS: {verdict} with runners aboard and the next pitch matched.')
     viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '22'], startupinfo=startup)
     hwnd = wait_for(window, 'foul test window')
     assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)

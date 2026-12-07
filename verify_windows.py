@@ -70,7 +70,8 @@ def main():
                 f'108 RCDATA "{(BUILD / "ground-outs.bin").as_posix()}"\n'
                 f'109 RCDATA "{(BUILD / "double-plays.bin").as_posix()}"\n'
                 f'110 RCDATA "{(BUILD / "walks.bin").as_posix()}"\n'
-                f'111 RCDATA "{(BUILD / "home-runs.bin").as_posix()}"\n', encoding='utf-16')
+                f'111 RCDATA "{(BUILD / "home-runs.bin").as_posix()}"\n'
+                f'112 RCDATA "{(BUILD / "occupied-fly.bin").as_posix()}"\n', encoding='utf-16')
             resource = BUILD / 'batting-art.res'
             compile_resources = subprocess.list2cmdline(
                 ['rc.exe', '/nologo', '/fo', str(resource), str(resource_file)]) + '\nif errorlevel 1 exit /b 1\n'
@@ -113,6 +114,8 @@ def main():
     flights = run('extract-batted-flight', [sys.executable, 'extract_batted_flight.py', str(apk), str(BUILD / 'batted-flight.bin')])
     defense = flights and run('extract-fly-outs', [sys.executable, 'extract_fly_outs.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'fly-outs.bin')])
+    occupied_fly = defense and run('extract-occupied-fly', [sys.executable, 'extract_occupied_fly.py',
+        str(apk), str(BUILD / 'batted-flight.bin'), str(BUILD / 'occupied-fly.bin')])
     ground = flights and run('extract-ground-outs', [sys.executable, 'extract_ground_outs.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'ground-outs.bin')])
     double_plays = flights and run('extract-force-play', [sys.executable, 'extract_force_play.py', str(apk),
@@ -120,7 +123,7 @@ def main():
     home_runs = flights and run('extract-home-run', [sys.executable, 'extract_home_run.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'home-runs.bin')])
     walks = run('extract-walk', [sys.executable, 'extract_walk.py', str(apk), str(BUILD / 'walks.bin')])
-    if home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
+    if occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
         if compile_target('BS2-Pitch-Motion', viewer, gui=True):
             run('test-at-bat-viewer', [sys.executable, 'test_at_bat_viewer.py', str(BUILD / 'BS2-Pitch-Motion.exe')])
     if compile_target('test-menu', ['test_menu.c', 'src/menu.c']):
@@ -153,6 +156,7 @@ def main():
         'test_walk': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_force_play': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_ground_out': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
+        'test_occupied_fly': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_fly_out': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_swing': [str(original), str(apk), str(BUILD / 'bs2-taken-pitch.dll')],
         'test_batter_stance': [str(original), str(apk), str(BUILD)],

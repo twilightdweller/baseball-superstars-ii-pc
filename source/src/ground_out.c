@@ -52,7 +52,7 @@ int bs2_find_ground_play(const uint8_t *data, size_t size, int group, unsigned o
         const BS2FlyOut *f = &play.field;
         if (f->group != group || f->order != order || f->batter != batter || f->starting_outs != outs)
             continue;
-        if (group < 3 || group > 5 || outs >= 3 || f->fielder >= 9 ||
+        if (!((group >= 3 && group <= 5) || (group >= 15 && group <= 17)) || outs >= 3 || f->fielder >= 9 ||
             !play.provisional_tick || play.provisional_tick > f->out_tick || !f->catch_tick ||
             f->catch_tick >= play.throw_tick || play.throw_tick >= f->out_tick ||
             f->out_tick > f->end_tick || !play.query_count || play.query_offset < table_end ||
@@ -106,8 +106,12 @@ int bs2_step_ground_play(BS2AtBat *ab, BS2GroundDefense *defense, const BS2Groun
         BS2FieldQuery q;
         memcpy(&q, data+ground->query_offset+defense->next_query*sizeof(q), sizeof(q));
         if (q.tick > tick) break;
-        if (q.steps != 5 || q.stage > 1 || !q.tick) return -1;
-        if (bs2_field_contact(&q)) {
+        if (q.steps != 5 || q.stage > 2 || !q.tick) return -1;
+        int contact = bs2_field_contact(&q);
+        /* Stage two is an intermediate recovery or relay before the final throw. */
+        if (q.stage == 2) {
+            if (!defense->pickup_tick || !contact || q.tick > ground->throw_tick) return -1;
+        } else if (contact) {
             if (q.stage && defense->pickup_tick) defense->received_tick = q.tick;
             if (!q.stage) defense->pickup_tick = q.tick;
         }
