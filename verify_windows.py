@@ -95,7 +95,7 @@ def main():
                                         str(BUILD / 'bs2-flight-check.dll'), str(BUILD / 'batted-flight.bin')]) else 1
 
     viewer = ['src/' + name + '.c' for name in
-              ['pitch_viewer', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
+              ['pitch_viewer', 'menu', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
                'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
     libraries = {
         'currency': ['currency'], 'state': ['state'], 'title-flow': ['title_flow'],

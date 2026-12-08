@@ -117,6 +117,86 @@ ui.SetProcessDPIAware()
 startup = subprocess.STARTUPINFO()
 startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 startup.wShowWindow = 0
+
+def mouse(message, x=200, y=180, buttons=0):
+    ui.SendMessageW(hwnd, message, buttons, (y << 16) | (x & 65535))
+
+
+def click(x=200, y=180):
+    mouse(0x201, x, y, 1)
+    mouse(0x202, x, y)
+
+
+def wheel(delta):
+    point = W.POINT(200, 180)
+    assert ui.ClientToScreen(hwnd, C.byref(point))
+    mouse(0x20a, point.x, point.y, (delta & 65535) << 16)
+
+
+viewer = subprocess.Popen([sys.argv[1], '--fixed-seed'], startupinfo=startup)
+try:
+    hwnd = wait_for(window, 'mouse test window')
+    assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+    original = capture(hwnd)
+    click(445, 60)
+    assert capture(hwnd).crop((0, 26, 300, 44)).tobytes() != original.crop((0, 26, 300, 44)).tobytes()
+    click(331, 60)
+    click(389, 60)
+    assert capture(hwnd).crop((112, 270, 162, 280)).tobytes() != original.crop((112, 270, 162, 280)).tobytes()
+    click(389, 60)
+    click(415, 22)
+    wait_for(lambda: 'Pitch 0 | Ready' in title(), 'click Bat')
+    def target():
+        return capture(hwnd).crop((12, 27, 275, 44)).tobytes()
+    center = target()
+    # The two black bars are outside the game even during a resize.
+    assert ui.SetWindowPos(hwnd, None, 0, 0, 900, 380, 0x16)
+    click(5, 150)
+    assert 'Pitch 0 | Ready' in title()
+    assert target() == center
+    mouse(0x201, buttons=1)
+    ui.SendMessageW(hwnd, 0x1f, 0, 0)  # WM_CANCELMODE
+    mouse(0x202)
+    assert 'Pitch 0 | Ready' in title()
+    mouse(0x201, 331, 60, 1)
+    mouse(0x202, 200, 180)
+    assert target() == center and 'Pitch 0 | Ready' in title()
+    click(445, 60)
+    right = target()
+    assert right != center
+    click(389, 60)
+    assert target() == center
+    for keycode, expected in ((ord('D'), right), (ord('A'), center), (0x27, right), (0x24, center)):
+        ui.SendMessageW(hwnd, 0x100, keycode, 0)
+        assert target() == expected
+    wheel(60)
+    assert target() == center
+    wheel(60)
+    assert target() == right
+    wheel(-120)
+    assert target() == center
+    for _ in range(6):
+        click(445, 60)
+    click()
+    wait_for(lambda: 'Pitch 1 | Ball | Balls 1, Strikes 0, Outs 0 | Ready' in title(), 'take with mouse')
+    click(389, 60)
+    click()
+    time.sleep(0.305)
+    mouse(0x201, buttons=1)
+    wait_for(lambda: 'Safe at first | Balls 1, Strikes 0, Outs 0 | Complete' in title(), 'mouse swing')
+    mouse(0x202)
+    assert 'Complete' in title() and 'On first: Ara' in title()
+    click()
+    wait_for(lambda: 'Slot 2: Medica | On first: Ara' in title(), 'mouse advance')
+    click()
+    wait_for(lambda: 'Called strike | Balls 0, Strikes 1, Outs 0 | Ready | On first: Ara' in title(),
+             'mouse take after a hit')
+    print('PASS: Mouse-only play, drag cancellation, borders, wheel steps and keyboard aiming matched.')
+finally:
+    if viewer.poll() is None:
+        viewer.kill()
+        viewer.wait()
+
 # Use a double for the unresolved-contact artwork checks. Singles now enter fielding.
 viewer = subprocess.Popen([sys.argv[1], '--at-bat', '--seed', '854'], startupinfo=startup)
 try:

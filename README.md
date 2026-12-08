@@ -16,14 +16,22 @@ python verify_windows.py
 
 For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\BaseballSuperstarsII.apk"`. The tested APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`. The build embeds artwork, batting launch inputs and fielding data from that file. Windows calculates the batting-view flight after contact.
 
-| Control | Batting practice | Pitch browser |
+**Mouse-only batting.** Open the game and click **Bat**. Click the field once to start delivery. Press the left mouse button again as the ball arrives to swing, or let the pitch pass. The swing registers on the press, so holding the button and releasing it later cannot advance the game. Click again after the result to continue.
+
+| Action | Mouse | Keyboard |
 | --- | --- | --- |
-| Space or left click | Deliver a pitch, continue after a foul, out, single, home run or walk, or restart after the third out or an unresolved play | Replay the selected pitch |
-| X | Swing once during delivery. Let the ball pass to take the pitch. | |
-| Left / Right | Move the practice pitch target horizontally between deliveries | Select one of 369 pitch curves |
-| Up / Down | | Switch batter and camera |
-| T | Open the pitch browser | Bat with the selected curve and camera |
-| Esc | Exit | Exit |
+| Pitch or continue | Click the field | Space |
+| Swing during delivery | Left button down | X |
+| Aim between pitches | Click `<` or `>`, or scroll down for left and up for right | A / D or Left / Right |
+| Center the target | Click **Center** | Home |
+| Select a pitch in the browser | Click `<` or `>` | A / D or Left / Right |
+| Switch batter and camera in the browser | Click **Camera** | Up / Down |
+| Replay a pitch in the browser | Click the field | Space |
+| Start batting from the browser | Click **Bat** | T |
+| Return to the pitch browser and reset practice | | T |
+| Exit | Window close button | Esc |
+
+The buttons use the same 480x320 coordinates as the menu. Drag off a button before releasing to cancel. Black borders ignore clicks. These Windows practice controls cover the playable actions above. The Android game's full touch interface and gestures remain to be recovered.
 
 From the centered target, take three pitches for a called strikeout. Space brings up the next batter. For a walk, move the target right six times and take four pitches. The executable opens the pitch browser by default. The launcher opens batting practice.
 

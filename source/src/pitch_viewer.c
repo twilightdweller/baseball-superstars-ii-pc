@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include "menu.h"
 #include "pitch_path.h"
 #include "pitch_scene.h"
 #include "camera.h"
@@ -23,7 +24,7 @@ static BS2AtBat at_bat;
 static BS2StrikeZone zone;
 enum PitchPhase { AIM, DELIVERY, JUDGMENT, COMPLETE, BATTED, CONTACT, FOUL, FIELDING, FIELD_COMPLETE, WALKING, WALK_COMPLETE };
 static enum PitchPhase phase;
-static int taking, aim, pitch_number, last_call;
+static int taking, aim, pitch_number, last_call, wheel_delta;
 static DWORD judge_started, swing_started, contact_started;
 static unsigned variant_order[24];
 static BS2Flight flight;
@@ -115,6 +116,7 @@ static void take_or_restart(void) {
  }
  if(phase==COMPLETE || phase==CONTACT){reset_appearance();replay();return;}
  if((phase==AIM || phase==FOUL) && ready){
+  wheel_delta=0;
   bs2_begin_normal_pitch(&at_bat);
   at_bat.play[0x11]=at_bat.play[0x1c]=0;
   swing_frame=-1; swing_checked=0; started=GetTickCount(); ++pitch_number; phase=DELIVERY;
@@ -328,6 +330,46 @@ static void label(int x,int y,const char *s,COLORREF color){
  SetTextColor(canvas,color);
  TextOutA(canvas,x,y,s,(int)lstrlenA(s));
 }
+/* The practice controls share the menu's 480x320 coordinates. A swing is
+   timed on press. Other clicks commit on release over the same control. */
+enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT };
+static const RECT buttons[]={{310,46,352,76},{356,46,422,76},{426,46,468,76},{374,8,468,38}};
+static enum Click pressed;
+
+static int can_aim(void){return taking && (phase==AIM || phase==FOUL);}
+
+static void adjust_target(int steps){
+ if(!can_aim())return;
+ if(!steps)wheel_delta=0;
+ aim=steps?max(-40,min(40,aim-4*steps)):0;
+ replay();
+}
+
+static void draw_controls(void){
+ const char *names[]={"<",taking?"Center":"Camera",">","Bat"};
+ for(int i=0;i<(taking?3:4);++i){
+  RECT r=buttons[i];
+  SetDCBrushColor(canvas,pressed==LEFT_STEP+i?RGB(61,100,128):RGB(31,54,73));
+  FillRect(canvas,&r,(HBRUSH)GetStockObject(DC_BRUSH));
+  SetBkMode(canvas,TRANSPARENT);
+  SetTextColor(canvas,RGB(245,249,252));
+  DrawTextA(canvas,names[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+  SetBkMode(canvas,OPAQUE);
+ }
+}
+
+static enum Click click_target(HWND window,POINT point){
+ RECT client;
+ GetClientRect(window,&client);
+ int x,y;
+ if(!menu_screen_point(client.right,client.bottom,point.x,point.y,&x,&y))return NONE;
+ if(!taking || can_aim()){
+  for(int i=0;i<(taking?3:4);++i)
+   if(PtInRect(&buttons[i],(POINT){x,y}))return (enum Click)(LEFT_STEP+i);
+ }
+ return FIELD;
+}
+
 static void draw_defense_map(unsigned tick) {
  const uint8_t *commands;
  const uint8_t *map_data=is_ground?ground_data:fly_data;
@@ -465,22 +507,26 @@ static void render(void){
              tick>=field.catch_tick?" caught the ball.":" tracking the ball.");
    else snprintf(info,sizeof(info),"%s%s",fielders[field.fielder],tick>=field.catch_tick?" caught the fly ball.":" tracking the ball.");
    label(12,48,info,RGB(212,223,233));
-   if(phase==FIELD_COMPLETE)label(12,66,at_bat.play[6]==3?"Side retired. Space: restart practice":"Space: next batter",RGB(235,241,246));
+   if(phase==FIELD_COMPLETE)label(12,66,at_bat.play[6]==3?"Side retired. Space / click: restart":"Space / click: next batter",RGB(235,241,246));
   }else if(phase==WALKING || phase==WALK_COMPLETE){
-   label(12,48,phase==WALK_COMPLETE?"Space: next batter":"Ball four. Runners advancing.",RGB(212,223,233));
+   label(12,48,phase==WALK_COMPLETE?"Space / click: next batter":"Ball four. Runners advancing.",RGB(212,223,233));
   }else if(phase==AIM && advanced_lineup){
-   snprintf(info,sizeof(info),"Batting %u: %s    Space: pitch",(unsigned)at_bat.batting_slot+1,preset==1?"Ara":"Medica");
+   snprintf(info,sizeof(info),"Batting %u: %s    Space / click: pitch",(unsigned)at_bat.batting_slot+1,preset==1?"Ara":"Medica");
    label(12,48,info,RGB(212,223,233));
   }else if(phase==COMPLETE){
    if(last_call==5 && at_bat.play[6]==3)
-    snprintf(info,sizeof(info),"Side retired. Space: restart practice");
-   else snprintf(info,sizeof(info),"Space: next batter (slot %u)",(unsigned)at_bat.reserved_slot+1);
+    snprintf(info,sizeof(info),"Side retired. Space / click: restart");
+   else snprintf(info,sizeof(info),"Space / click: next batter (slot %u)",(unsigned)at_bat.reserved_slot+1);
    label(12,48,info,RGB(212,223,233));
   }else if(phase==BATTED)label(12,48,"Ball in play",RGB(212,223,233));
-  else if(phase==CONTACT)label(12,48,"Contact. Space: new at-bat",RGB(212,223,233));
-  else if(phase==FOUL)label(12,48,"Foul ball. Space: next pitch",RGB(212,223,233));
-  else label(12,48,"Space / click: pitch    X: swing    Left / Right: aim",RGB(212,223,233));
-  if(phase!=FIELD_COMPLETE)label(12,66,"T: pitch viewer    Esc: exit",RGB(212,223,233));
+  else if(phase==CONTACT)label(12,48,"Contact. Space / click: new at-bat",RGB(212,223,233));
+  else if(phase==FOUL)label(12,48,"Foul ball. Space / click: next pitch",RGB(212,223,233));
+  else if(phase==DELIVERY)label(12,48,swing_frame<0?"Click or X to swing":"Swing",RGB(255,205,105));
+  else if(phase==AIM)label(12,48,"Space / click: pitch    X / click: swing",RGB(212,223,233));
+  if(can_aim()){
+   label(12,66,"Aim: A/D, arrows or wheel    T: pitch viewer",RGB(212,223,233));
+   draw_controls();
+  }else if(phase!=FIELD_COMPLETE)label(12,66,"T: pitch viewer    Esc: exit",RGB(212,223,233));
   if(!ready)label(12,100,"Could not generate or judge this pitch.",RGB(255,130,130));
   return;
  }
@@ -488,7 +534,8 @@ static void render(void){
  char info[180];snprintf(info,sizeof(info),"Curve %d/%u   Group %d / variant %d   Camera %d",selected+1,(unsigned)(sizeof(records)/sizeof(records[0])),records[selected].group,records[selected].variant,preset);
  label(12,29,info,RGB(160,187,204));
  label(12,48,"Left / Right: curve    Up / Down: camera",RGB(212,223,233));
- label(12,66,"Space / click: replay    T: play an at-bat    Esc: exit",RGB(212,223,233));
+ label(12,66,"Space / click: replay    T: bat    Esc: exit",RGB(212,223,233));
+ draw_controls();
  if(!ready)label(12,100,"This curve could not be generated.",RGB(255,130,130));
 }
 static void paint_window(HWND window,HDC dc){
@@ -496,11 +543,10 @@ static void paint_window(HWND window,HDC dc){
  GetClientRect(window,&r);
  FillRect(dc,&r,(HBRUSH)GetStockObject(BLACK_BRUSH));
  render();
- int width=r.right,height=width*2/3;
- if(height>r.bottom){height=r.bottom;width=height*3/2;}
- if(width>0&&height>0){
+ Rect view=menu_viewport(r.right,r.bottom);
+ if(view.w>0&&view.h>0){
   SetStretchBltMode(dc,COLORONCOLOR);
-  StretchBlt(dc,(r.right-width)/2,(r.bottom-height)/2,width,height,canvas,0,0,480,320,SRCCOPY);
+  StretchBlt(dc,view.x,view.y,view.w,view.h,canvas,0,0,480,320,SRCCOPY);
  }
 }
 static HBITMAP load_art(HINSTANCE instance,int id){
@@ -572,15 +618,18 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
  case WM_KEYDOWN:
   if(l&((LPARAM)1<<30))return 0;
   if(w==VK_ESCAPE){DestroyWindow(window);return 0;}
+  if((w=='T' || w==VK_SPACE) && GetCapture()==window)ReleaseCapture();
   if(w=='T'){
+   wheel_delta=0;
    taking=!taking;reset_appearance();replay();update_title(window);InvalidateRect(window,NULL,FALSE);return 0;
   }
+  if(w=='A')w=VK_LEFT;
+  if(w=='D')w=VK_RIGHT;
   if(taking){
    if(w==VK_SPACE)take_or_restart();
    else if(w=='X')swing();
-   else if((phase==AIM || phase==FOUL) && (w==VK_LEFT || w==VK_RIGHT)){
-    aim=max(-40,min(40,aim+(w==VK_LEFT?4:-4)));replay();
-   }
+   else if(w==VK_LEFT || w==VK_RIGHT)adjust_target(w==VK_LEFT?-1:1);
+   else if(w==VK_HOME)adjust_target(0);
    update_title(window);InvalidateRect(window,NULL,FALSE);return 0;
   }
   if(w==VK_LEFT)selected=(selected+368)%369;
@@ -588,7 +637,45 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   else if(w==VK_UP||w==VK_DOWN)preset=3-preset;
   else if(w!=VK_SPACE)return DefWindowProcA(window,message,w,l);
   replay();InvalidateRect(window,NULL,FALSE);return 0;
- case WM_LBUTTONUP:if(taking){take_or_restart();update_title(window);}else replay();InvalidateRect(window,NULL,FALSE);return 0;
+ case WM_MOUSEWHEEL:{
+  POINT pt={(short)LOWORD(l),(short)HIWORD(l)};
+  if(!can_aim() || !ScreenToClient(window,&pt) || click_target(window,pt)==NONE)return 0;
+  wheel_delta+=GET_WHEEL_DELTA_WPARAM(w);
+  int steps=wheel_delta/WHEEL_DELTA;
+  wheel_delta%=WHEEL_DELTA;
+  if(steps)adjust_target(steps);
+  InvalidateRect(window,NULL,FALSE);return 0;
+ }
+ case WM_LBUTTONDOWN:{
+  enum Click hit=click_target(window,(POINT){(short)LOWORD(l),(short)HIWORD(l)});
+  if(!hit)return 0;
+  if(taking && phase==DELIVERY){swing();return 0;}
+  if(taking && !can_aim() && phase!=COMPLETE && phase!=CONTACT &&
+     phase!=FIELD_COMPLETE && phase!=WALK_COMPLETE)return 0;
+  pressed=hit;SetCapture(window);InvalidateRect(window,NULL,FALSE);return 0;
+ }
+ case WM_KILLFOCUS:
+ case WM_CANCELMODE:
+  wheel_delta=0;
+  if(GetCapture()==window)ReleaseCapture();
+  return DefWindowProcA(window,message,w,l);
+ case WM_CAPTURECHANGED:
+  pressed=NONE;InvalidateRect(window,NULL,FALSE);return 0;
+ case WM_LBUTTONUP:{
+  enum Click hit=pressed;
+  if(hit==NONE)return 0;
+  pressed=NONE;ReleaseCapture();
+  if(hit!=click_target(window,(POINT){(short)LOWORD(l),(short)HIWORD(l)}))return 0;
+  if(hit==FIELD){
+   if(taking){take_or_restart();update_title(window);}else replay();
+  }else if(taking){
+   if(can_aim())adjust_target((int)hit-MIDDLE);
+  }else{
+   WPARAM key=hit==BAT?'T':hit==MIDDLE?VK_UP:hit==LEFT_STEP?VK_LEFT:VK_RIGHT;
+   SendMessageA(window,WM_KEYDOWN,key,0);
+  }
+  InvalidateRect(window,NULL,FALSE);return 0;
+ }
  case WM_PAINT:{
   PAINTSTRUCT paint;HDC dc=BeginPaint(window,&paint);
   paint_window(window,dc);EndPaint(window,&paint);return 0;
