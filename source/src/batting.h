@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+unsigned bs2_random_below(uint32_t *seed, unsigned limit);
+
 /* Normal human swing, empty bases, fixed ability inputs and no passive bonuses. */
 enum {
     BS2_INVALID_SWING = -2, BS2_SWING_MISS = -1,

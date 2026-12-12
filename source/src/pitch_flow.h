@@ -10,4 +10,5 @@ typedef void (*BS2FlowEffect)(void *context, int effect);
 int bs2_next_pitch_state(uint8_t *play, BS2FlowEffect effect, void *context);
 int bs2_play_game_over(const uint8_t *play);
 uint8_t bs2_batting_timing(uint32_t current_frame, uint32_t swing_frame);
+void bs2_game_score(uint8_t *play);
 #endif

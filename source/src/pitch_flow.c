@@ -51,3 +51,14 @@ int bs2_next_pitch_state(uint8_t *p, BS2FlowEffect effect, void *context) {
     if (mode == 5 || mode == 6) effect(context, BS2_FLOW_CHECK_MISSION);
     return state;
 }
+
+/* CBBGPlayData::IncInnScore, 0xd814c. */
+void bs2_game_score(uint8_t *p) {
+    unsigned side=p[9], cell=0x130+2*(p[0x12f]%9)+side;
+    if (p[cell]<99) ++p[cell];
+    if (p[0x142+side]<99) {
+        p[0x158]=p[0x142];
+        p[0x159]=p[0x142+1];
+        ++p[0x142+side];
+    }
+}

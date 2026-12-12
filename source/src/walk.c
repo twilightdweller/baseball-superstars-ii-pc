@@ -59,8 +59,7 @@ int bs2_step_walk(BS2AtBat *ab, BS2Walk *walk, const BS2WalkPlay *play, unsigned
         int home = (walk->arrived & (1u << 3)) != 0;
         int forces_safe = ab->play[6] < 2 || walk->arrived == 0x0f;
         if (home && forces_safe && !walk->scored) {
-            ++ab->play[0x130]; /* First inning, visiting team in batting practice. */
-            ++ab->play[0x142];
+            bs2_game_score(ab->play);
             walk->scored = 1;
         }
         for (unsigned i = 0; i < play->count; ++i) {

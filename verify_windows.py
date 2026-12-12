@@ -71,6 +71,7 @@ def main():
                 f'109 RCDATA "{(BUILD / "double-plays.bin").as_posix()}"\n'
                 f'110 RCDATA "{(BUILD / "walks.bin").as_posix()}"\n'
                 f'111 RCDATA "{(BUILD / "home-runs.bin").as_posix()}"\n'
+                f'113 RCDATA "{(BUILD / "simulation.bin").as_posix()}"\n'
                 f'112 RCDATA "{(BUILD / "occupied-fly.bin").as_posix()}"\n', encoding='utf-16')
             resource = BUILD / 'batting-art.res'
             compile_resources = subprocess.list2cmdline(
@@ -95,7 +96,7 @@ def main():
                                         str(BUILD / 'bs2-flight-check.dll'), str(BUILD / 'batted-flight.bin')]) else 1
 
     viewer = ['src/' + name + '.c' for name in
-              ['pitch_viewer', 'menu', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
+              ['pitch_viewer', 'game', 'menu', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
                'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
     libraries = {
         'currency': ['currency'], 'state': ['state'], 'title-flow': ['title_flow'],
@@ -104,7 +105,7 @@ def main():
         'camera': ['camera', 'projection'],
         'pitch-rules': ['pitch_rules'],
         'pitch-flow': ['pitch_flow'],
-        'taken-pitch': ['trajectory', 'ball_motion', 'walk', 'home_run', 'force_play', 'ground_out', 'fly_out', 'batted_flight', 'batting', 'taken_pitch', 'pitch_rules', 'pitch_flow', 'pitch_scene', 'projection', 'camera', 'pitch_path', 'pitch_curve'],
+        'taken-pitch': ['game', 'trajectory', 'ball_motion', 'walk', 'home_run', 'force_play', 'ground_out', 'fly_out', 'batted_flight', 'batting', 'taken_pitch', 'pitch_rules', 'pitch_flow', 'pitch_scene', 'projection', 'camera', 'pitch_path', 'pitch_curve'],
     }
     built_libraries = set()
     for name, sources in libraries.items():
@@ -114,6 +115,8 @@ def main():
     flights = run('extract-batted-flight', [sys.executable, 'extract_batted_flight.py', str(apk), str(BUILD / 'batted-flight.bin')])
     defense = flights and run('extract-fly-outs', [sys.executable, 'extract_fly_outs.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'fly-outs.bin')])
+    simulation = run('extract-simulation', [sys.executable, 'extract_simulation.py',
+        str(apk), str(BUILD / 'simulation.bin')])
     occupied_fly = defense and run('extract-occupied-fly', [sys.executable, 'extract_occupied_fly.py',
         str(apk), str(BUILD / 'batted-flight.bin'), str(BUILD / 'occupied-fly.bin')])
     ground = flights and run('extract-ground-outs', [sys.executable, 'extract_ground_outs.py', str(apk),
@@ -123,8 +126,10 @@ def main():
     home_runs = flights and run('extract-home-run', [sys.executable, 'extract_home_run.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'home-runs.bin')])
     walks = run('extract-walk', [sys.executable, 'extract_walk.py', str(apk), str(BUILD / 'walks.bin')])
-    if occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
+    if simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
         if compile_target('BS2-Pitch-Motion', viewer, gui=True):
+            run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
+                str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])
             run('test-at-bat-viewer', [sys.executable, 'test_at_bat_viewer.py', str(BUILD / 'BS2-Pitch-Motion.exe')])
     if compile_target('test-menu', ['test_menu.c', 'src/menu.c']):
         run('test-menu', [str(BUILD / 'test-menu.exe')])
@@ -152,6 +157,7 @@ def main():
         'test_startup_sequence': [], 'test_graphics': [str(original), str(apk)],
         'test_batted_flight': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD / 'batted-flight.bin')],
         'test_ball_motion': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD / 'batted-flight.bin')],
+        'test_game': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_home_run': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_walk': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_force_play': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],

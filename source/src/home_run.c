@@ -40,11 +40,6 @@ static int arrived(BS2Point3 *position, const BS2WalkRoute *leg) {
     return !memcmp(position, &leg->bag, sizeof(leg->bag));
 }
 
-static void credit_run(BS2AtBat *ab) {
-    ++ab->play[0x130];
-    ++ab->play[0x142];
-}
-
 int bs2_step_home_run(BS2AtBat *ab, BS2HomeRunState *state, const BS2HomeRun *play, unsigned until) {
     if (!ab || !state || !play || !ab->play[0x11] || ab->play[0x1c] || ab->play[6] >= 3 ||
         ab->batting_slot >= 9 || play->occupied > 3 || !play->end_tick) return -1;
@@ -82,7 +77,7 @@ int bs2_step_home_run(BS2AtBat *ab, BS2HomeRunState *state, const BS2HomeRun *pl
                     state->score_tick = state->tick;
                 }
                 state->scored |= 1u << i;
-                credit_run(ab);
+                bs2_game_score(ab->play);
             }
             if (base && base < 4 && !*bags[base-1]) *bags[base-1] = state->slots[i];
         }

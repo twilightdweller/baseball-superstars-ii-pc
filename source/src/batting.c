@@ -3,7 +3,7 @@
 #include "pitch_scene.h"
 
 /* bb_rand(0,limit), ELF 0xd4f6c. Arithmetic wraps before the logical shift. */
-static unsigned random_below(uint32_t *seed, unsigned limit) {
+unsigned bs2_random_below(uint32_t *seed, unsigned limit) {
     *seed = (*seed * 214013u + 2531011u) >> 1;
     return *seed % limit;
 }
@@ -17,7 +17,7 @@ static int direction(int ace, int delta, uint32_t *seed) {
         center = adjacent ? 40 : 30;
         left = favors_left ? (adjacent ? 45 : 70) : (adjacent ? 15 : 0);
     }
-    int roll = (int)random_below(seed, 100);
+    int roll = (int)bs2_random_below(seed, 100);
     if (roll < center) return 0;
     return roll < center + left ? 1 : 2;
 }
@@ -44,8 +44,8 @@ int bs2_swing_pattern(int ace, int judge_frame, int swing_frame, BS2Point2 offse
     int threshold = (timing * location_rate / 10000) * (1200 + 500 * ability / 1000) / 10;
     threshold += 1000;
     if (threshold > 9990) threshold = 9990;
-    random_below(seed, 100); /* BattingProcess consumes this roll before testing normal contact. */
-    if ((int)random_below(seed, 10000) >= threshold) return BS2_SWING_MISS;
+    bs2_random_below(seed, 100); /* BattingProcess consumes this roll before testing normal contact. */
+    if ((int)bs2_random_below(seed, 10000) >= threshold) return BS2_SWING_MISS;
 
     /* Integer factors after applying the level and player data for this matchup.
        0xcb17a splits successful contact between hits and foul/fly/ground patterns. */
@@ -54,15 +54,15 @@ int bs2_swing_pattern(int ace, int judge_frame, int swing_frame, BS2Point2 offse
     int hit = 1000 + (timing - 27) * ((ace ? 928 : 933) - hit_penalty[band]) / 10;
     int power = (timing - 27) * ((ace ? 106 : 186) - power_penalty[band]) / 10;
     int pattern;
-    if ((int)random_below(seed, 10000) >= hit) {
-        int roll = (int)random_below(seed, 10000);
+    if ((int)bs2_random_below(seed, 10000) >= hit) {
+        int roll = (int)bs2_random_below(seed, 10000);
         if (roll < 3000) pattern = BS2_FOUL;
         else pattern = roll < 6500 ? BS2_FLY_OUT : BS2_GROUND_OUT;
-    } else if ((int)random_below(seed, 10000) < power) {
+    } else if ((int)bs2_random_below(seed, 10000) < power) {
         pattern = BS2_HOME_RUN;
     } else {
         int double_rate = power * 120 / ((10000 - power) / 100);
-        pattern = (int)random_below(seed, 10000) < double_rate ? BS2_DOUBLE : BS2_SINGLE;
+        pattern = (int)bs2_random_below(seed, 10000) < double_rate ? BS2_DOUBLE : BS2_SINGLE;
     }
     return pattern + direction(ace, swing_frame + 1 - judge_frame, seed);
 }

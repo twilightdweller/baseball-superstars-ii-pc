@@ -7,6 +7,7 @@
 #include "camera.h"
 #include "taken_pitch.h"
 #include "batting.h"
+#include "game.h"
 #include "pitch_rules.h"
 #include "batted_flight.h"
 #include "force_play.h"
@@ -65,6 +66,15 @@ static const char *const fielders[] = {"Pitcher", "Catcher", "First baseman", "S
  "Third baseman", "Shortstop", "Outfielder", "Outfielder", "Outfielder"};
 static int swing_frame = -1, swing_checked, contact_pattern;
 static uint32_t swing_seed;
+static int game_mode, game_final, game_break, game_result, pickoff;
+static unsigned runs_added, runs_before_pitch;
+static uint8_t previous_inning[2];
+static BS2Point2 cpu_target;
+static BS2Game game;
+static const uint8_t *simulation;
+static size_t simulation_size;
+static const char *const results[]={"Foul ball","Fly out","Ground out","Sacrifice","Single","Double",
+ "Triple","Home run","Walk","Strikeout","Force out","Double play","Sacrifice fly"};
 static int fixed_practice_seed;
 static uint32_t practice_seed = 1u;
 static BS2Point2 bat_offset;
@@ -76,6 +86,14 @@ static void reset_appearance(void) {
  at_bat.play[0x12d] = 9;
  swing_frame = -1; swing_checked = 0; swing_seed = fixed_practice_seed ? practice_seed : GetTickCount();
  aim = 0; pitch_number = 0; last_call = 0; phase = AIM;
+ game_break=game_final=pickoff=0;
+ cpu_target=(BS2Point2){0};
+ if(game_mode && simulation){
+  preset=first_preset=1;
+  selected=0;
+  memset(variant_order,0,sizeof(variant_order));
+  if(bs2_game_start(&game,&at_bat,simulation,simulation_size,swing_seed))game.data=NULL;
+ }
 }
 
 /* Statistics recording is outside this single-appearance viewer. */
@@ -92,7 +110,11 @@ static void replay(void){
  const PitchRecord *r=&records[selected];BS2PitchSpec spec={0};
  spec.count=r->count;spec.frames=r->frames;spec.style=r->style;spec.coordinate_format=1;spec.kind=r->kind;
  spec.target=r->points[r->count-1];
- if(taking)spec.target.x+=aim*262144;
+ if(game_mode){
+  if(!game.data){ready=0;return;}
+  spec.target.x+=cpu_target.x*262144;
+  spec.target.y+=cpu_target.y*262144;
+ }else if(taking)spec.target.x+=aim*262144;
  ready=bs2_camera_from_figure(figure,sizeof(figure),preset,&camera)==0 &&
        bs2_pitch_release(figure,sizeof(figure),r->style,preset==0,&spec.release)==0 &&
        bs2_pitch_path(&spec,r->points,controls,path)==0;
@@ -102,6 +124,24 @@ static void replay(void){
  frames=r->frames+3;started=GetTickCount();
 }
 static void take_or_restart(void) {
+ if(game_mode && phase==COMPLETE){
+  if(!ready)return;
+  if(game_final){reset_appearance();replay();return;}
+  if(!game_break){
+   /* UpdateInning clears the oldest column before the break is drawn. */
+   memcpy(previous_inning,at_bat.play+0x130+2*((at_bat.play[0x12f]+1)%9),2);
+   int next=bs2_game_next(&game,&at_bat);
+   if(next<0){ready=0;return;}
+   if(next==2){game_final=1;return;}
+   preset=at_bat.batting_slot%2 ? 2 : 1;
+   swing_frame=-1; swing_checked=0; have_field=0;
+   pitch_number=last_call=0;
+   cpu_target=(BS2Point2){0};
+   replay();
+   if(next==1){consecutive_walks=0;ara_single=0;game_break=1;return;}
+  }
+  game_break=0;phase=AIM;return;
+ }
  if(phase==WALK_COMPLETE || phase==FIELD_COMPLETE || (phase==COMPLETE && last_call==5)){
   consecutive_walks=phase==WALK_COMPLETE?consecutive_walks+1:0;
   ara_single=phase==FIELD_COMPLETE && is_ground && !is_force && preset==1 &&
@@ -117,6 +157,16 @@ static void take_or_restart(void) {
  if(phase==COMPLETE || phase==CONTACT){reset_appearance();replay();return;}
  if((phase==AIM || phase==FOUL) && ready){
   wheel_delta=0;
+  if(game_mode){
+   int target=bs2_game_target(&game,&at_bat,&swing_seed,&cpu_target);
+   if(target<0){ready=0;return;}
+   pickoff=target==4;
+   if(pickoff){phase=AIM;return;}
+   replay();
+   if(!ready)return;
+   runs_added=0;
+   runs_before_pitch=at_bat.play[0x142];
+  }
   bs2_begin_normal_pitch(&at_bat);
   at_bat.play[0x11]=at_bat.play[0x1c]=0;
   swing_frame=-1; swing_checked=0; started=GetTickCount(); ++pitch_number; phase=DELIVERY;
@@ -147,6 +197,13 @@ static void describe_bases(char *out, size_t size, const char *separator) {
 }
 
 static const char *pitch_result(void) {
+ if(game_mode){
+  if(game_final)return at_bat.play[0x142]>at_bat.play[0x143]?"Final - You win":"Final - CPU wins";
+  if(game_break)return "Inning break";
+  if(pickoff)return "Pickoff requested - skipped";
+  if(phase==COMPLETE)return results[game_result];
+ }
+ if(game_mode && phase==WALKING)return "Ball four - runners advancing";
  if(phase==BATTED)return "Ball in play";
  if(is_homer && (phase==FIELD_COMPLETE || phase==FIELDING))
   return homer_state.tick>=homer.call_tick?"Home run":"Ball in play";
@@ -249,6 +306,15 @@ static void update_appearance(void) {
   }
  }
  if(phase==BATTED && (now-contact_started)/20u>=flight.count){
+  if(game_mode && !have_field){
+   if(contact_pattern/3!=BS2_FOUL/3){consecutive_walks=0;ara_single=0;}
+   unsigned before=at_bat.play[0x142];
+   game_result=bs2_game_contact(&game,&at_bat,contact_pattern,&swing_seed);
+   if(game_result<0){ready=0;phase=AIM;return;}
+   runs_added=at_bat.play[0x142]-before;
+   phase=game_result==GAME_FOUL?FOUL:COMPLETE;
+   return;
+  }
   if(have_field){
    at_bat.play[0xb]=at_bat.play[0x1e]=at_bat.play[0x1f]=0;
    field_started=contact_started+flight.count*20u;phase=FIELDING;
@@ -269,11 +335,35 @@ static void update_appearance(void) {
                                                      occupied_fly_data,occupied_fly_size,field_tick);
   else next=bs2_step_fly_out(&at_bat,&field,field_tick);
   if(next<0){ready=0;phase=AIM;}
-  else if(next)phase=FIELD_COMPLETE;
+  else if(next && game_mode){
+   runs_added=at_bat.play[0x142]-runs_before_pitch;
+   if(is_homer)game_result=GAME_HOMER;
+   else if(is_force)game_result=force_defense.outs_made==2 ? GAME_DOUBLE_PLAY :
+                               force_play.second_tick ? GAME_FORCE : GAME_GROUND;
+   else if(!is_ground)game_result=runs_added ? GAME_SAC_FLY : GAME_FLY;
+   else game_result=at_bat.first_base_slot ? GAME_SINGLE : GAME_GROUND;
+   ++game.appearances;
+   if(game_result==GAME_SINGLE || is_homer)++game.hits;
+   if(is_homer)++game.homers;
+   consecutive_walks=0;
+   ara_single=game_result==GAME_SINGLE && preset==1 && field.group==4 && field.order==0;
+   phase=COMPLETE;
+  }else if(next)phase=FIELD_COMPLETE;
  }
  if(phase==JUDGMENT){
   int state=bs2_taken_pitch_next_state(&at_bat,(now-judge_started)/20u,flow_effect,NULL);
   if(state<0){ready=0;phase=AIM;}
+  else if(game_mode && state>0 && at_bat.batter_reserved &&
+          (last_call!=3 || (!at_bat.first_base_slot && (at_bat.second_base_slot || at_bat.third_base_slot)) ||
+           (!at_bat.second_base_slot && at_bat.third_base_slot))){
+   /* Discontinuous occupied bases have no matching walk minimap yet. */
+   ara_single=0;consecutive_walks=0;
+   unsigned before=at_bat.play[0x142];
+   game_result=bs2_game_judged(&game,&at_bat);
+   if(game_result<0){ready=0;phase=AIM;return;}
+   runs_added=at_bat.play[0x142]-before;
+   phase=COMPLETE;
+  }
   else if(state==24 && last_call==3){
    unsigned slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
    unsigned count=1,players=preset==1;
@@ -289,7 +379,12 @@ static void update_appearance(void) {
  if(phase==WALKING){
   int next=bs2_step_walk(&at_bat,&walk,&walk_play,(now-field_started)/20u+1);
   if(next<0){ready=0;phase=AIM;}
-  else if(next)phase=WALK_COMPLETE;
+  else if(next && game_mode){
+   ++game.appearances;++game.walks;++consecutive_walks;
+   ara_single=0;game_result=GAME_WALK;
+   runs_added=at_bat.play[0x142]-runs_before_pitch;
+   phase=COMPLETE;
+  }else if(next)phase=WALK_COMPLETE;
  }
 }
 
@@ -300,7 +395,15 @@ static void describe_contact(char *text, size_t size) {
 }
 
 static void update_title(HWND window) {
- char title[180], detail[64]="";
+ char title[256], detail[64]="";
+ if(game_mode){
+  snprintf(title,sizeof(title),"BS2 Batter Game | Inning %u | Score %u-%u | Slot %u | Pitch %d | %s | Balls %u, Strikes %u, Outs %u%s",
+   (unsigned)at_bat.play[0x12f],(unsigned)at_bat.play[0x142],(unsigned)at_bat.play[0x143],
+   (unsigned)at_bat.batting_slot+1,pitch_number,pitch_result(),(unsigned)at_bat.play[5],(unsigned)at_bat.play[4],
+   (unsigned)at_bat.play[6],!ready?" | Error":phase==COMPLETE?" | Complete":phase==AIM || phase==FOUL?" | Ready":"");
+  describe_bases(title,sizeof(title)," | ");
+  SetWindowTextA(window,title);return;
+ }
  if(!taking){SetWindowTextA(window,"BS2 Pitch Motion");return;}
  if(phase==CONTACT && (at_bat.first_base_slot || at_bat.second_base_slot || at_bat.third_base_slot))snprintf(detail,sizeof(detail),"Occupied-base play unresolved");
  else if(phase==CONTACT)describe_contact(detail,sizeof(detail));
@@ -332,11 +435,11 @@ static void label(int x,int y,const char *s,COLORREF color){
 }
 /* The practice controls share the menu's 480x320 coordinates. A swing is
    timed on press. Other clicks commit on release over the same control. */
-enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT };
-static const RECT buttons[]={{310,46,352,76},{356,46,422,76},{426,46,468,76},{374,8,468,38}};
+enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT, MATCH };
+static const RECT buttons[]={{310,46,352,76},{356,46,422,76},{426,46,468,76},{374,8,468,38},{374,84,468,114}};
 static enum Click pressed;
 
-static int can_aim(void){return taking && (phase==AIM || phase==FOUL);}
+static int can_aim(void){return taking && !game_mode && (phase==AIM || phase==FOUL);}
 
 static void adjust_target(int steps){
  if(!can_aim())return;
@@ -346,8 +449,8 @@ static void adjust_target(int steps){
 }
 
 static void draw_controls(void){
- const char *names[]={"<",taking?"Center":"Camera",">","Bat"};
- for(int i=0;i<(taking?3:4);++i){
+ const char *names[]={"<",taking?"Center":"Camera",">","Bat","Game"};
+ for(int i=0;i<(taking?3:5);++i){
   RECT r=buttons[i];
   SetDCBrushColor(canvas,pressed==LEFT_STEP+i?RGB(61,100,128):RGB(31,54,73));
   FillRect(canvas,&r,(HBRUSH)GetStockObject(DC_BRUSH));
@@ -364,7 +467,7 @@ static enum Click click_target(HWND window,POINT point){
  int x,y;
  if(!menu_screen_point(client.right,client.bottom,point.x,point.y,&x,&y))return NONE;
  if(!taking || can_aim()){
-  for(int i=0;i<(taking?3:4);++i)
+  for(int i=0;i<(taking?3:5);++i)
    if(PtInRect(&buttons[i],(POINT){x,y}))return (enum Click)(LEFT_STEP+i);
  }
  return FIELD;
@@ -408,6 +511,78 @@ static void draw_defense_map(unsigned tick) {
  RestoreDC(canvas,saved);
 }
 
+static void game_panel(void) {
+ char text[128];
+ const uint8_t *p=at_bat.play;
+ const COLORREF white=RGB(241,246,250), muted=RGB(170,200,218), accent=RGB(255,208,104);
+ RECT panel={8,6,472,65};
+ int summary=game_break || game_final;
+ if(summary)panel=(RECT){35,39,445,281};
+ SetDCBrushColor(canvas,RGB(18,25,33));
+ FillRect(canvas,&panel,(HBRUSH)GetStockObject(DC_BRUSH));
+ if(summary){
+  unsigned last=p[0x12f]-(game_final?0u:1u);
+  if(game_final)snprintf(text,sizeof(text),"FINAL    /    %s",p[0x142]>p[0x143]?"YOU WIN":"CPU WINS");
+  else snprintf(text,sizeof(text),"END OF %u    /    CPU scored %u",last,game.home_runs);
+  label(55,55,text,accent);
+  label(55,89,"Inning",muted);
+  label(55,111,"You",white);
+  label(55,133,"CPU",white);
+  unsigned start=last>9?last-8:1;
+  for(unsigned i=start;i<=last;++i){
+   int x=120+28*(int)(i-start);
+   snprintf(text,sizeof(text),"%u",i);
+   label(x,89,text,muted);
+   for(unsigned side=0;side<2;++side){
+    int skipped=game_final && !p[9] && i==last && side==1;
+    unsigned runs=game_break && i+8==last ? previous_inning[side] : p[0x130+2*(i%9)+side];
+    if(skipped)snprintf(text,sizeof(text),"X");
+    else snprintf(text,sizeof(text),"%u",runs);
+    label(x,111+22*(int)side,text,white);
+   }
+  }
+  label(388,89,"R",accent);
+  for(int i=0;i<2;++i){
+   snprintf(text,sizeof(text),"%u",(unsigned)p[0x142+i]);
+   label(388,111+22*i,text,accent);
+  }
+  snprintf(text,sizeof(text),"%u appearances     %u hits     %u HR     %u walks     %u K",
+           game.appearances,game.hits,game.homers,game.walks,game.strikeouts);
+  label(55,167,text,muted);
+  if(game_final)label(55,210,"Game over",white);
+  else{
+   snprintf(text,sizeof(text),"Top %u     Up next    #%u  %s",(unsigned)p[0x12f],
+            (unsigned)at_bat.batting_slot+1,preset==1?"Ara":"Medica");
+   label(55,210,text,white);
+  }
+  label(55,244,game_final?"Click or Space to play again":"Click or Space to resume",accent);
+  return;
+ }
+ snprintf(text,sizeof(text),"TOP %u       YOU %u    CPU %u       B %u    S %u    OUT %u",
+          (unsigned)p[0x12f],(unsigned)p[0x142],(unsigned)p[0x143],
+          (unsigned)p[5],(unsigned)p[4],(unsigned)p[6]);
+ label(16,9,text,white);
+ snprintf(text,sizeof(text),"#%u   %s      %s",(unsigned)at_bat.batting_slot+1,
+          preset==1?"Ara":"Medica",pitch_result());
+ label(16,26,text,accent);
+ uint8_t slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
+ for(int i=0;i<3;++i){
+  int x=429+18*(1-i), y=i==1?19:37;
+  POINT points[]={{x,y-7},{x+7,y},{x,y+7},{x-7,y}};
+  HGDIOBJ brush=SelectObject(canvas,GetStockObject(DC_BRUSH));
+  SetDCBrushColor(canvas,slots[i] && p[6]<3?accent:RGB(69,92,113));
+  Polygon(canvas,points,4);SelectObject(canvas,brush);
+ }
+ if(!ready)label(16,44,"Game data error. Press T to return to the viewer.",RGB(255,130,130));
+ else if(phase==COMPLETE){
+  if(runs_added)snprintf(text,sizeof(text),"%u scored     Click or Space for next batter",runs_added);
+  else snprintf(text,sizeof(text),"%s",p[6]==3?"Side retired. Click or Space for score":"Click or Space for next batter");
+  label(16,44,text,muted);
+ }else if(phase==AIM || phase==FOUL)
+  label(16,44,"Click or Space for pitch     Click or X to swing",muted);
+ else if(phase==DELIVERY && swing_frame<0)label(16,44,"Click or X to swing",muted);
+}
+
 static void render(void){
  int swinging=taking && swing_frame>=0 && phase!=AIM;
  int source_y=0;
@@ -447,13 +622,18 @@ static void render(void){
    p=bs2_pitch_screen_pixel(&moving_ball.position,&camera);
   }else if(taking)p=bs2_pitch_screen_pixel(&path[frame],&camera);
   else{bs2_project_point(&p,&path[frame],&camera);p=(BS2Point2){px(p),py(p)};}
-  if(phase!=FIELDING && phase!=FIELD_COMPLETE){
+  if(phase!=FIELDING && phase!=FIELD_COMPLETE && (!game_mode || phase==DELIVERY || phase==BATTED)){
    old_art=SelectObject(art_dc,ball_image);
    TransparentBlt(canvas,p.x-8,p.y-8,17,17,art_dc,0,0,17,17,RGB(255,0,255));
    SelectObject(art_dc,old_art);
   }
  }
  if(taking){
+  if(game_mode){
+   if(phase==FIELDING || phase==WALKING)draw_defense_map((GetTickCount()-field_started)/20u+1);
+   game_panel();
+   return;
+  }
   if(phase==WALKING || phase==WALK_COMPLETE || phase==FIELDING || phase==FIELD_COMPLETE)draw_defense_map((GetTickCount()-field_started)/20u+1);
   char info[180];
   snprintf(info,sizeof(info),"Pitch %d   Balls %u   Strikes %u   Outs %u",pitch_number,
@@ -592,6 +772,12 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   occupied_fly_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
   occupied_fly_size=SizeofResource(instance,raw);
   if(!occupied_fly_data || !occupied_fly_size)return -1;
+  raw=FindResourceA(instance,MAKEINTRESOURCEA(113),MAKEINTRESOURCEA(10));
+  if(!raw)return -1;
+  simulation=(const uint8_t *)LockResource(LoadResource(instance,raw));
+  simulation_size=SizeofResource(instance,raw);
+  if(!simulation || !simulation_size)return -1;
+  if(game_mode)reset_appearance();
   art_dc=CreateCompatibleDC(canvas);
   fields[0]=load_art(instance,FIELD_RIGHT);
   fields[1]=load_art(instance,FIELD_LEFT);
@@ -619,7 +805,11 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   if(l&((LPARAM)1<<30))return 0;
   if(w==VK_ESCAPE){DestroyWindow(window);return 0;}
   if((w=='T' || w==VK_SPACE) && GetCapture()==window)ReleaseCapture();
+  if(w=='G' && !taking){
+   taking=game_mode=1;reset_appearance();replay();update_title(window);InvalidateRect(window,NULL,FALSE);return 0;
+  }
   if(w=='T'){
+   game_mode=0;
    wheel_delta=0;
    taking=!taking;reset_appearance();replay();update_title(window);InvalidateRect(window,NULL,FALSE);return 0;
   }
@@ -650,7 +840,7 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   enum Click hit=click_target(window,(POINT){(short)LOWORD(l),(short)HIWORD(l)});
   if(!hit)return 0;
   if(taking && phase==DELIVERY){swing();return 0;}
-  if(taking && !can_aim() && phase!=COMPLETE && phase!=CONTACT &&
+  if(taking && phase!=AIM && phase!=FOUL && phase!=COMPLETE && phase!=CONTACT &&
      phase!=FIELD_COMPLETE && phase!=WALK_COMPLETE)return 0;
   pressed=hit;SetCapture(window);InvalidateRect(window,NULL,FALSE);return 0;
  }
@@ -671,7 +861,7 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   }else if(taking){
    if(can_aim())adjust_target((int)hit-MIDDLE);
   }else{
-   WPARAM key=hit==BAT?'T':hit==MIDDLE?VK_UP:hit==LEFT_STEP?VK_LEFT:VK_RIGHT;
+   WPARAM key=hit==MATCH?'G':hit==BAT?'T':hit==MIDDLE?VK_UP:hit==LEFT_STEP?VK_LEFT:VK_RIGHT;
    SendMessageA(window,WM_KEYDOWN,key,0);
   }
   InvalidateRect(window,NULL,FALSE);return 0;
@@ -697,12 +887,14 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
 }
 int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show){
  (void)previous;
- taking=strcmp(args,"--at-bat")==0;
+ game_mode=strcmp(args,"--game")==0 || strncmp(args,"--game --seed ",14)==0;
+ taking=game_mode || strcmp(args,"--at-bat")==0;
  fixed_practice_seed=strcmp(args,"--fixed-seed")==0;
- if(strncmp(args,"--at-bat --seed ",16)==0){
+ if(strncmp(args,"--at-bat --seed ",16)==0 || strncmp(args,"--game --seed ",14)==0){
+  const char *number=args+(game_mode?14:16);
   char *end;
-  unsigned long value=strtoul(args+16,&end,10);
-  if(end==args+16 || *end!='\0')return 2;
+  unsigned long value=strtoul(number,&end,10);
+  if(end==number || *end!='\0')return 2;
   taking=1;fixed_practice_seed=1;practice_seed=(uint32_t)value;
  }
  reset_appearance();SetProcessDPIAware();

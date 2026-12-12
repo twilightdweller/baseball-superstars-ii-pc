@@ -156,8 +156,7 @@ int bs2_step_occupied_fly(BS2AtBat *ab, BS2FlyState *state, const BS2OccupiedFly
         }
         if (now == play->score_tick) {
             if (ab->play[6] >= 3 || ab->third_base_slot) return -1;
-            ++ab->play[0x130];
-            ++ab->play[0x142];
+            bs2_game_score(ab->play);
         }
     }
     if (state->tick < f->end_tick) return 0;

@@ -133,6 +133,45 @@ def wheel(delta):
     mouse(0x20a, point.x, point.y, (delta & 65535) << 16)
 
 
+if '--game' in sys.argv[2:]:
+    viewer = subprocess.Popen([sys.argv[1], '--game', '--seed', '12'], startupinfo=startup)
+    try:
+        hwnd = wait_for(window, 'game window')
+        assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+        innings = set()
+        saw_flight = saw_field = False
+
+        def resolved():
+            global saw_flight, saw_field
+            text = title()
+            assert ' | Error' not in text, text
+            saw_flight |= ' | Ball in play |' in text
+            saw_field |= ' | Fielding |' in text or 'runners advancing' in text
+            return text.endswith(' | Ready') or ' | Ready |' in text or ' | Complete' in text
+
+        for action in range(600):
+            text = title()
+            innings.add(int(text.split(' | Inning ')[1].split(' |')[0]))
+            if ' | Final - ' in text:
+                assert set(range(1, 10)) <= innings and saw_flight and saw_field
+                print(f'Full game completed with mouse input in {action} actions. {text}')
+                click()
+                assert 'Inning 1 | Score 0-0 | Slot 1 | Pitch 0 | Ready' in title()
+                break
+            click()
+            if 'In flight' in title() and action % 3:
+                time.sleep(0.304)
+                click()
+            wait_for(resolved, 'next pitch or completed play')
+        else:
+            raise AssertionError(f'Game never finished. {title()}')
+    finally:
+        if viewer.poll() is None:
+            viewer.kill()
+            viewer.wait()
+    sys.exit(0)
+
+
 viewer = subprocess.Popen([sys.argv[1], '--fixed-seed'], startupinfo=startup)
 try:
     hwnd = wait_for(window, 'mouse test window')
