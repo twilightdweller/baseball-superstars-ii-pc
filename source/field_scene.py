@@ -1,0 +1,147 @@
+"""Build the APK field renderer's resource tables and its cropped Windows sprite atlas."""
+import struct
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+
+DRAW, SPRITES, TILES = 0x5c0000, 0x690000, 0x6a0000
+TILE_DRAW = 0x6b0000
+ANIMATIONS = 0x6c0000
+# Resource handles for the four team sheets used by this matchup.
+SHEETS = {0: 'ball', 4: 'ui/game_ui_info', 7: 'defender', 15: 'stadium/event_zone', 100: 'ace/defender_celine',
+          101: 'ace/defender_ara', 102: 'ace/defender_medica'}
+
+def setup_scene(arm, archive):
+    from extract_batted_flight import DEFENSE
+    arm.call(0xb0950, DRAW)
+    arm.put(DRAW+4, arm.word(DEFENSE+4))
+    arm.put(DEFENSE+0x28, SPRITES+100*256)
+    arm.put(DEFENSE+0x30, SPRITES+101*256)
+    # The original home-run initializer looks up effect animation 7 here.
+    from extract_batted_flight import GAME
+    for game in (GAME,0x610000):
+        arm.put(game+0xa24,0x68a000)
+    arm.put(0x68a01c,0x68a100)
+    arm.put(0x68a110,0x68a200)
+    arm.put(0x68a208,0x68a300)
+    arm.put(0x68a31c,0x68a400)
+    # DrawDefenders asks the selected frame for its top-left screen position
+    # when it draws a ball marker over a defender's glove.
+    from extract_batting_art import SpriteSheet
+    for j,sheet in enumerate((7,100,101,102)):
+        sh=SpriteSheet(archive,SHEETS[sheet])
+        vec=0x6d0000+j*0x4000
+        arm.put(SPRITES+256*sheet+12,vec)
+        arm.put(vec+8,vec+0x40)
+        arm.put(vec+12,len(sh.offsets)-1)
+        for frame in range(len(sh.offsets)-1):
+            obj=vec+0x800+frame*32
+            arm.put(vec+0x40+4*frame,obj)
+            rects=[(x,y,sh.source[k][1],sh.source[k][2]) for k,x,y,attrs in sh.parts(frame)]
+            if not rects: continue
+            x=min(t[0] for t in rects);y=min(t[1] for t in rects)
+            w=max(t[0]+t[2] for t in rects)-x;h=max(t[1]+t[3] for t in rects)-y
+            arm.cpu.mem_write(obj+14,struct.pack('<hhHH',x,y,w,h))
+    # CGxPZxMgr image vector. DrawDefenseGround calls the tile's draw method.
+    arm.put(SPRITES+11*256+8, TILES)
+    arm.put(TILES+8, TILES+0x100)
+    data = archive.read('assets/stadium/defense.pzx')
+    count = struct.unpack_from('<H', data, struct.unpack_from('<I', data, 4)[0]+1)[0]
+    arm.put(TILES+12, count)
+    for index in range(count):
+        obj = TILES+0x1000+32*index
+        arm.put(TILES+0x100+4*index, obj)
+        arm.put(obj, TILES+0x800)
+    arm.put(TILES+0x814, TILE_DRAW+1)
+    # Populate CGxPZxAni's keyframes. DrawBall advances the selected animation
+    # using the ball's own delay and DoPlay in the original executable.
+    data = archive.read('assets/ball.pzx')
+    pos = struct.unpack_from('<I', data, 12)[0]
+    kind, count = struct.unpack_from('<BH', data, pos)
+    if kind != 1 or count > 64:
+        raise ValueError('Unexpected ball animation table')
+    offsets = struct.unpack_from(f'<{count}I', data, pos+3)
+    pos += 3+4*count
+    size, packed = struct.unpack_from('<II', data, pos)
+    table = zlib.decompress(data[pos+8:pos+8+packed])
+    assert len(table) == size
+    arm.put(SPRITES+16, ANIMATIONS)
+    arm.put(ANIMATIONS+8, ANIMATIONS+256)
+    arm.put(ANIMATIONS+12, count)
+    for i, off in enumerate(offsets):
+        obj = ANIMATIONS+0x1000+i*256
+        entry = table[off:offsets[i+1] if i+1<count else size]
+        n = entry[0]
+        if len(entry)!=1+n*8 or not 0<n<=16:
+            raise ValueError(f'Unsupported ball animation {i}')
+        arm.put(ANIMATIONS+256+i*4,obj)
+        arm.put(obj+8,obj+32)
+        arm.put(obj+16,obj+48)
+        arm.cpu.mem_write(obj+20,bytes([n]))
+        arm.cpu.mem_write(obj+34,bytes([0x12]))
+        for j in range(n):
+            frame, x, y, delay, opts = struct.unpack_from('<HhhBB',entry,1+8*j)
+            if opts or x or y:
+                raise ValueError(f'Unexpected ball keyframe transform {i}:{j}')
+            arm.put(obj+48+12*j,frame)
+            arm.cpu.mem_write(obj+56+12*j,bytes([delay]))
+
+def blend_table(archive):
+    """Measure both RGB565 contributions from DrawOP_BLEND16_Compress_16."""
+    from extract_simulation import machine
+    arm = machine(archive)
+    dst, src, palette = 0x6e0000, 0x6e1000, 0x6e2000
+    ramp = [((i & 31) << 11) | (i << 5) | (i & 31) for i in range(64)]
+    arm.cpu.mem_write(src, struct.pack('<H', 0x8040)+bytes(range(64))+b'\xff\xff')
+    table = bytearray()
+    for weight in range(16):
+        for colors, background in ((ramp, [0]*64), ([0]*64, ramp)):
+            arm.cpu.mem_write(dst, struct.pack('<64H', *background))
+            arm.cpu.mem_write(palette, struct.pack('<64H', *colors))
+            arm.call(0x1a3ce4, dst, src, palette, 0, weight)
+            for value in struct.unpack('<64H',arm.cpu.mem_read(dst,128)):
+                assert value >> 11 == value & 31
+                table.extend((value & 31, (value >> 5) & 63))
+    return table
+
+def extract(archive, directory):
+    from PIL import Image
+    from extract_batting_art import SpriteSheet
+    from extract_title import frames
+    transparent = (0,0,0,0)
+    entries = []
+    def add(sheet, frame, x, y, img):
+        entries.append((sheet,frame,x,y,img))
+    for sheet,name in SHEETS.items():
+        sprites = SpriteSheet(archive,name)
+        for frame in range(len(sprites.offsets)-1):
+            for index,x,y,attrs in sprites.parts(frame):
+                img = sprites.image(index)
+                if 3 in attrs: img = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                if 4 in attrs: img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                if 102 in attrs:
+                    img = img.copy()
+                    img.putalpha(img.getchannel('A').point([0]+[attrs[102]]*255))
+                add(sheet,frame,x,y,img)
+    tiles=SpriteSheet.__new__(SpriteSheet)
+    tiles.images={}
+    tiles.source=list(frames(archive.read('assets/stadium/defense.pzx')))
+    for i in range(len(tiles.source)):
+        img=tiles.image(i)
+        add(11,i,0,0,img)
+    records=[];x=y=row=0
+    for sheet,frame,dx,dy,img in entries:
+        if x+img.width>1024: x=0;y+=row;row=0
+        records.append((sheet,frame,dx,dy,x,y,img.width,img.height))
+        x+=img.width;row=max(row,img.height)
+    atlas=Image.new('RGBA',(1024,y+row),transparent)
+    for rec,entry in zip(records,entries): atlas.paste(entry[-1],(rec[4],rec[5]))
+    header=struct.pack('<4sIII',b'ART2',atlas.width,atlas.height,len(records))
+    index=b''.join(struct.pack('<HHhhHHHH',*r) for r in sorted(records,key=lambda r:r[:2]))
+    (directory/'field-atlas.bin').write_bytes(header+blend_table(archive)+index+atlas.tobytes('raw','BGRA'))
+    print(f'{len(records)} sprite parts and tiles in {atlas.width}x{atlas.height} atlas')
+
+if __name__=='__main__':
+    with zipfile.ZipFile(sys.argv[1]) as archive:
+        extract(archive, Path(sys.argv[2]))

@@ -1,0 +1,225 @@
+#include "field_machine.h"
+#include "live_field.h"
+#include <limits.h>
+
+/* Locals and relocated globals in the single supported Android build. */
+enum { PLAY=0x490000, DEFENSE=0x4a0000, GAME=0x440000, ENV=0x1f9d44,
+       ATT_ENTRY=0x512000, DEF_ENTRY=0x512400, RM=0x580000, RUNNERS=0x570000,
+       SEED=0x2fd35c, PITCH=0x610000, MAP=0x5c0000 };
+struct BS2LiveField {
+    Machine machine;
+    unsigned tick, inning, finished, sprite_count;
+    BS2FieldSprite sprites[512];
+    uint8_t id[4];
+};
+static uint32_t little(const uint8_t *p){uint32_t v;memcpy(&v,p,4);return v;}
+static int object_index(uint32_t p){
+    if(p<0x590000 || p>0x590600 || ((p-0x590000)%512))return -1;
+    return (int)((p-0x590000)/512);
+}
+
+BS2LiveField *bs2_field_open(const void *image,size_t size){
+    const uint8_t *data=image;
+    if(!data || size<20 || memcmp(data,"FLD1",4))return NULL;
+    uint32_t pages=little(data+8),variants=little(data+12);
+    if(variants>size-20 || pages>(size-20-variants)/260 ||
+       20+(size_t)variants+(size_t)pages*260!=size)return NULL;
+    BS2LiveField *f=calloc(1,sizeof(*f));
+    if(!f)return NULL;
+    Machine *m=&f->machine;
+    m->memory=calloc(1,FIELD_MEMORY);
+    if(!m->memory){free(f);return NULL;}
+    m->image=data;m->image_size=size;m->heap=little(data+4);m->ball=little(data+16);
+    size_t pos=20;
+    for(unsigned i=0;i<24;i++){
+        if(pos+4>20+(size_t)variants)goto invalid;
+        unsigned n=little(data+pos);pos+=4;
+        if(n>(20+variants-pos)/8)goto invalid;
+        m->counts[i]=n;m->variants[i]=data+pos;pos+=8*n;
+    }
+    if(pos!=20+(size_t)variants)goto invalid;
+    for(;pos<size;pos+=260){
+        uint32_t a=little(data+pos);
+        if(!valid(m,a,256))goto invalid;
+        memcpy(m->memory+a,data+pos+4,256);
+    }
+    return f;
+invalid:
+    bs2_field_close(f);return NULL;
+}
+void bs2_field_close(BS2LiveField *f){if(f){free(f->machine.memory);free(f);}}
+uint32_t bs2_field_fault(BS2LiveField *f,uint32_t *address){
+    if(!f)return 1;if(address)*address=f->machine.address;return f->machine.failed;
+}
+static uint32_t quotient(uint32_t a,uint32_t b){
+    if(!b)return 0;
+    return (uint32_t)((int64_t)(int32_t)a/(int32_t)b);
+}
+enum { SPRITES=0x690000, TILE_BASE=0x6a1000, TILE_DRAW=0x6b0000, ANIMATIONS=0x6c0000 };
+static void append_sprite(BS2LiveField *f,uint32_t x,uint32_t y,uint32_t depth,
+                          unsigned sheet,unsigned frame,unsigned op){
+    if(f->sprite_count>=512 || sheet>UINT16_MAX || frame>UINT16_MAX || op>UINT16_MAX){
+        fault(&f->machine,f->machine.pc);return;
+    }
+    f->sprites[f->sprite_count++]=(BS2FieldSprite){(int32_t)x,(int32_t)y,(int32_t)depth,
+        (uint16_t)sheet,(uint16_t)frame,(uint16_t)op,0};
+}
+static int service(BS2LiveField *f){
+    Machine *m=&f->machine;
+    uint32_t *r=m->r,a=r[0],b=r[1],n=r[2],pc=m->pc;
+    if(bs2_field_skipped(pc)){
+        if(pc==0xc60b0 || pc==0xc6394 || pc==0xc38f0)r[0]=0;
+    }else switch(pc){
+    case 0x17daa0:r[0]=SPRITES+b*256;break;
+    case 0x17dc04:r[0]=SPRITES+b*256+128;break;
+    case 0x192500:break;
+    case TILE_DRAW:
+        append_sprite(f,b,n,0x80000000u,11,(a-TILE_BASE)/32,r[3]);break;
+    case 0xd3938: /* Direct PZX overlay in DrawDefenseGround. */
+        append_sprite(f,r[3],W(r[13]),0x80000000u,(a-SPRITES)/256,b,W(r[13]+4));break;
+    case 0xcfcdc:case 0xcfd10:{
+        unsigned sheet=(W(r[13])-SPRITES)/256,frame=W(r[13]+4);
+        if(sheet==101 && r[14]==0xaefb9 && r[4]<4){
+            uint32_t runner=W(RUNNERS+4*r[4]);
+            if(W(runner+0x9c)==0)sheet=102;
+        }
+        if(pc==0xcfcdc && !sheet){
+            if(frame>=W(ANIMATIONS+12)){fault(m,pc);break;}
+            uint32_t obj=W(ANIMATIONS+256+4*frame);
+            frame=W(W(obj+16)+12*B(W(obj+8)));
+        }
+        append_sprite(f,b,n,r[3],sheet,frame,W(r[13]+8));break;
+    }
+    case 0x172fbc: /* ARM vtable thunk adjusts the CBBEvt subobject. */
+        r[0]-=96;m->pc=0x172fd0;return 1;
+    case 0xc897c:{
+        int dst=object_index(a),src=object_index(b);
+        if(dst>=0 && src>=0)f->id[dst]=f->id[src];
+        return 0; /* Run the original assignment as well. */
+    }
+    case 0x17ee70:r[0]=0x5b2000;break;
+    case 0xd8ea0:
+        if(a!=ATT_ENTRY && a!=DEF_ENTRY){fault(m,pc);break;}
+        r[0]=a==ATT_ENTRY?0x514000:0x513000;break;
+    case 0x7764c:if(valid(m,a,n) && valid(m,b,n))memmove(m->memory+a,m->memory+b,n);break;
+    case 0x77850:if(valid(m,a,n))memset(m->memory+a,b&255,n);break;
+    case 0x189af8:case 0x18d294:break;
+    case 0x189b18:case 0x18d2a4:case 0x18d2ac:{
+        uint32_t size=(a+7)&~7u;
+        if(size<a || size>0xc00000-m->heap){fault(m,pc);break;}
+        r[0]=m->heap;m->heap+=size?size:8;break;
+    }
+    case 0x1baef8:r[0]=b?a/b:0;break;
+    case 0x1bafa4:r[0]=b?a/b:0;r[1]=b?a%b:a;break;
+    case 0x1bafbc:r[0]=quotient(a,b);break;
+    case 0x1bb098:r[0]=quotient(a,b);r[1]=a-r[0]*b;break;
+    case 0x1bbb78:{
+        int64_t x=(int64_t)(((uint64_t)b<<32)|a),y=(int64_t)(((uint64_t)r[3]<<32)|r[2]);
+        int64_t q=!y?0:x==INT64_MIN && y==-1?INT64_MIN:x/y;
+        uint64_t rem=(uint64_t)x-(uint64_t)q*(uint64_t)y;
+        r[0]=(uint32_t)q;r[1]=(uint32_t)((uint64_t)q>>32);r[2]=(uint32_t)rem;r[3]=(uint32_t)(rem>>32);break;
+    }
+    case 0x1bbb64:{
+        uint64_t prod=(((uint64_t)b<<32)|a)*(((uint64_t)r[3]<<32)|r[2]);
+        r[0]=(uint32_t)prod;r[1]=(uint32_t)(prod>>32);break;
+    }
+    case 0xbc5bc:case 0xbc574:case 0xbc434:case 0xbc5a8:{
+        if(m->draw_count>=128){fault(m,pc);break;}
+        uint8_t shape=(uint8_t)(pc==0xbc5bc?0:pc==0xbc574?1:pc==0xbc434?2:3);
+        m->draws[m->draw_count++]=(BS2MapDraw){shape,0,(int16_t)b,(int16_t)n,
+            (int16_t)r[3],(int16_t)W(r[13]),(uint16_t)W(r[13]+4)};
+        break;
+    }
+    default:return 0;
+    }
+    m->pc=r[14]&~1u;return 1;
+}
+static uint32_t call(BS2LiveField *f,uint32_t pc,uint32_t a,uint32_t b,uint32_t c){
+    Machine *m=&f->machine;
+    m->pc=pc;m->r[0]=a;m->r[1]=b;m->r[2]=c;m->r[13]=FIELD_STACK;m->r[14]=FIELD_RETURN+1;
+    for(unsigned i=0;!m->failed && m->pc!=FIELD_RETURN;++i){
+        if(i==6000000){fault(m,m->pc);break;}
+        if(!service(f))bs2_field_dispatch(m);
+    }
+    return m->r[0];
+}
+static int occupants(BS2LiveField *f,uint8_t *slots){
+    Machine *m=&f->machine;
+    for(unsigned i=0;i<3;++i){
+        uint32_t obj=call(f,0xc8528,RM,i+1,1);
+        int ix=object_index(obj);
+        if(obj && ix<0){fault(m,0xc8528);return -1;}
+        slots[i]=obj?f->id[ix]:0;
+    }
+    return m->failed?-1:0;
+}
+int bs2_field_begin(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order){
+    if(!f || !ab || ab->batting_slot>8 || ab->play[6]>2 || ab->play[9] ||
+       (pattern!=-1 && ((unsigned)pattern>=24 || order>=f->machine.counts[pattern])))return -1;
+    Machine *m=&f->machine;
+    int walk=pattern==-1;
+    uint32_t env=W(ENV);
+    if(f->inning!=ab->play[0x12f])call(f,0xc84d4,RM,0,0);
+    f->inning=ab->play[0x12f];
+    SB(ATT_ENTRY+0x32,ab->batting_slot);
+    SB(ATT_ENTRY+0x295,walk?1:0);SB(ATT_ENTRY+0x297,(ab->batting_slot+1)%9);
+    uint8_t slots[]={ab->first_base_slot,ab->second_base_slot,ab->third_base_slot};
+    memset(f->id,(int)ab->batting_slot+1,sizeof f->id);
+    for(unsigned i=0;i<3;++i){
+        uint32_t obj=call(f,0xc8528,RM,i+1,1);
+        int ix=object_index(obj);
+        if((obj!=0)!=(slots[i]!=0) || (obj && ix<0)){fault(m,0xc8528);return -1;}
+        if(obj)f->id[ix]=slots[i];
+    }
+    memcpy(m->memory+PLAY,ab->play,sizeof(ab->play));
+    SB(PLAY+0x11,walk?0:1);SB(PLAY+0x26,walk?2:1);SW(env+0xc0,walk?2:1);
+    if(!walk){
+        const uint8_t *variant=m->variants[pattern]+8*order;
+        SW(0x1fbad8,GAME);
+        call(f,0x163c0c,(unsigned)pattern,little(variant),0);
+        SW(SEED,little(variant+4));
+    }
+    call(f,0xad114,DEFENSE,0,0);SW(0x1fbad8,PITCH);
+    f->tick=0;f->finished=0;f->sprite_count=0;
+    return m->failed?-1:0;
+}
+int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab){
+    if(!f || !ab || f->finished)return -1;
+    Machine *m=&f->machine;
+    ++f->tick;
+    uint32_t ended=call(f,0xad5b4,DEFENSE,0,0);
+    if(!m->failed){
+        if(B(PLAY+0x142)!=ab->play[0x142])SB(GAME+0x1241,1);
+        uint32_t shown=call(f,0x16bc54,GAME,0,0);
+        SB(W(ENV)+0xb8,shown!=0);
+    }
+    f->sprite_count=0;
+    /* Draw once per original update. WM_PAINT only consumes these commands. */
+    m->r[3]=0;SW(FIELD_STACK,0);
+    call(f,0xafc78,MAP,0,0);
+    call(f,0xaecf8,MAP,0,0);
+    call(f,0xaf840,MAP,0,0);
+    call(f,0xaedbc,MAP,0,0);
+    call(f,0xaf430,MAP,0,0);
+    if(m->failed)return -1;
+    uint8_t slots[3];
+    if(occupants(f,slots))return -1;
+    memcpy(ab->play,m->memory+PLAY,sizeof ab->play);
+    ab->first_base_slot=slots[0];ab->second_base_slot=slots[1];ab->third_base_slot=slots[2];
+    ab->batter_reserved=(uint8_t)B(ATT_ENTRY+0x295);ab->reserved_slot=(uint8_t)B(ATT_ENTRY+0x297);
+    if(ended)f->finished=1;
+    return ended?(int)W(DEFENSE+0x18):0;
+}
+int bs2_field_frame(BS2LiveField *f,const BS2MapDraw **commands){
+    if(!f || !commands)return -1;
+    Machine *m=&f->machine;
+    m->draw_count=0;call(f,0xb0a10,MAP,0,0);
+    *commands=m->draws;
+    return m->failed?-1:(int)m->draw_count;
+}
+
+int bs2_field_sprites(const BS2LiveField *f,const BS2FieldSprite **commands){
+    if(!f || !commands || f->machine.failed)return -1;
+    *commands=f->sprites;
+    return (int)f->sprite_count;
+}

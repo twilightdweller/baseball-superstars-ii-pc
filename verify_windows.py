@@ -71,6 +71,8 @@ def main():
                 f'109 RCDATA "{(BUILD / "double-plays.bin").as_posix()}"\n'
                 f'110 RCDATA "{(BUILD / "walks.bin").as_posix()}"\n'
                 f'111 RCDATA "{(BUILD / "home-runs.bin").as_posix()}"\n'
+                f'115 RCDATA "{(BUILD / "field-atlas.bin").as_posix()}"\n'
+                f'114 RCDATA "{(BUILD / "field-native.bin").as_posix()}"\n'
                 f'113 RCDATA "{(BUILD / "simulation.bin").as_posix()}"\n'
                 f'112 RCDATA "{(BUILD / "occupied-fly.bin").as_posix()}"\n', encoding='utf-16')
             resource = BUILD / 'batting-art.res'
@@ -78,7 +80,7 @@ def main():
                 ['rc.exe', '/nologo', '/fo', str(resource), str(resource_file)]) + '\nif errorlevel 1 exit /b 1\n'
             command += [str(resource), '/link', 'gdi32.lib', 'user32.lib', 'msimg32.lib', '/SUBSYSTEM:WINDOWS']
         elif dll:
-            exports = sorted(set(symbol for file in sources for symbol in
+            exports = sorted(set(symbol for file in sources if file.endswith('.c') for symbol in
                                  re.findall(r'\b(bs2_\w+)\s*\(', (SOURCE / file).read_text())))
             command += ['/link'] + ['/EXPORT:' + name for name in exports]
         script = BUILD / ('compile-' + name + '.cmd')
@@ -98,6 +100,17 @@ def main():
     viewer = ['src/' + name + '.c' for name in
               ['pitch_viewer', 'game', 'menu', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
                'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
+    field_obj = BUILD / 'field_pages.obj'
+    viewer.extend(['src/live_field.c','src/field_raster.c',str(field_obj)])
+    def build_field():
+        if not run('compile-field-source', [sys.executable, 'compile_field.py', str(apk), str(BUILD)]):
+            return False
+        command = ['cl', '/nologo', '/std:c11', '/c', '/Od', '/bigobj', '/MT',
+                   '/I' + str(BUILD), '/Fo' + str(field_obj), 'src/field_pages.c']
+        script = BUILD / 'build-field-pages.cmd'
+        script.write_text('@echo off\ncall "' + str(vcvars) + '" -arch=x64 -host_arch=x64\n'
+                          'if errorlevel 1 exit /b 1\n' + subprocess.list2cmdline(command) + '\n')
+        return run('build-field-pages', ['cmd.exe', '/d', '/c', str(script)])
     libraries = {
         'currency': ['currency'], 'state': ['state'], 'title-flow': ['title_flow'],
         'graphics': ['graphics'], 'pitch-curve': ['pitch_curve'], 'projection': ['projection'],
@@ -126,7 +139,11 @@ def main():
     home_runs = flights and run('extract-home-run', [sys.executable, 'extract_home_run.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'home-runs.bin')])
     walks = run('extract-walk', [sys.executable, 'extract_walk.py', str(apk), str(BUILD / 'walks.bin')])
-    if simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
+    live = flights and build_field() and run('extract-field-art', [
+        sys.executable, 'field_scene.py', str(apk), str(BUILD)])
+    if live and compile_target('bs2-live-field',['src/live_field.c',str(field_obj)],dll=True):
+        run('test-live-field', [sys.executable,'test_live_field.py',str(apk),str(BUILD / 'bs2-live-field.dll'),str(BUILD),'--sweep'])
+    if live and simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
         if compile_target('BS2-Pitch-Motion', viewer, gui=True):
             run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
                 str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])

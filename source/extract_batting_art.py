@@ -49,9 +49,9 @@ class SpriteSheet:
             for _ in range(options):
                 tag = self.table[pos]
                 pos += 1
-                if tag in (3, 5):
+                if tag in (3, 4, 5):
                     attrs[tag] = True
-                elif tag == 102:
+                elif tag in (102, 103, 110, 112):
                     attrs[tag] = struct.unpack_from('<I', self.table, pos)[0]
                     pos += 4
                 else:

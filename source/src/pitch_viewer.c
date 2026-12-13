@@ -8,6 +8,8 @@
 #include "taken_pitch.h"
 #include "batting.h"
 #include "game.h"
+#include "live_field.h"
+#include "field_raster.h"
 #include "pitch_rules.h"
 #include "batted_flight.h"
 #include "force_play.h"
@@ -35,6 +37,12 @@ static unsigned motion_ticks;
 static const unsigned char *flight_data;
 static size_t flight_size, fly_size;
 static const uint8_t *fly_data;
+static BS2LiveField *live_field;
+static BS2FieldArt field_art;
+static const uint8_t *field_image;
+static size_t field_image_size;
+static unsigned live_tick, outs_before;
+static char field_error[80];
 static BS2FlyOut field;
 static BS2OccupiedFly occupied_fly;
 static BS2FlyState fly_state;
@@ -81,6 +89,9 @@ static BS2Point2 bat_offset;
 static const char *call_name[] = {"Ready", "Called strike", "Ball", "Walk", "", "Called strikeout"};
 
 static void reset_appearance(void) {
+ bs2_field_close(live_field);
+ live_field=game_mode && field_image?bs2_field_open(field_image,field_image_size):NULL;
+ field_error[0]=0;
  at_bat = (BS2AtBat){0};
  consecutive_walks=0; ara_single=0; have_field=0; advanced_lineup=0; first_preset=preset;
  at_bat.play[0x12d] = 9;
@@ -111,7 +122,7 @@ static void replay(void){
  spec.count=r->count;spec.frames=r->frames;spec.style=r->style;spec.coordinate_format=1;spec.kind=r->kind;
  spec.target=r->points[r->count-1];
  if(game_mode){
-  if(!game.data){ready=0;return;}
+  if(!game.data || !live_field || field_error[0]){ready=0;return;}
   spec.target.x+=cpu_target.x*262144;
   spec.target.y+=cpu_target.y*262144;
  }else if(taking)spec.target.x+=aim*262144;
@@ -198,6 +209,8 @@ static void describe_bases(char *out, size_t size, const char *separator) {
 
 static const char *pitch_result(void) {
  if(game_mode){
+  if(field_error[0])return field_error;
+  if(phase==FIELDING)return "Fielding";
   if(game_final)return at_bat.play[0x142]>at_bat.play[0x143]?"Final - You win":"Final - CPU wins";
   if(game_break)return "Inning break";
   if(pickoff)return "Pickoff requested - skipped";
@@ -224,6 +237,38 @@ static const char *pitch_result(void) {
  return call_name[last_call];
 }
 
+static void field_failure(void){
+ uint32_t address=0,pc=bs2_field_fault(live_field,&address);
+ snprintf(field_error,sizeof field_error,"Field error at %08lx (address %08lx)",(unsigned long)pc,(unsigned long)address);
+ ready=0;phase=AIM;
+}
+static void advance_live_field(unsigned target){
+ while(live_tick<target){
+  int next=bs2_field_tick(live_field,&at_bat);
+  ++live_tick;
+  if(next<0){field_failure();return;}
+  if(!next)continue;
+  uint8_t *p=at_bat.play;
+  unsigned batter=at_bat.batting_slot+1u;
+  runs_added=p[0x142]-runs_before_pitch;
+  if(next==16 || p[11]==7){game_result=GAME_FOUL;phase=FOUL;return;}
+  if(phase==WALKING){game_result=GAME_WALK;++game.walks;}
+  else if(p[6]>=outs_before+2)game_result=GAME_DOUBLE_PLAY;
+  else if(p[6]>outs_before){
+   if(at_bat.first_base_slot==batter || at_bat.second_base_slot==batter || at_bat.third_base_slot==batter)game_result=GAME_FORCE;
+   else if(p[0x1f])game_result=runs_added?GAME_SAC_FLY:GAME_FLY;
+   else game_result=GAME_GROUND;
+  }else{
+   if(at_bat.third_base_slot==batter)game_result=GAME_TRIPLE;
+   else if(at_bat.second_base_slot==batter)game_result=GAME_DOUBLE;
+   else if(at_bat.first_base_slot==batter)game_result=GAME_SINGLE;
+   else if(runs_added){game_result=GAME_HOMER;++game.homers;}
+   else {field_failure();return;}
+   ++game.hits;
+  }
+  ++game.appearances;phase=COMPLETE;return;
+ }
+}
 static void update_appearance(void) {
  DWORD now=GetTickCount();
  int tick=(int)((now-started)/20u), judge=records[selected].frames-1;
@@ -236,6 +281,14 @@ static void update_appearance(void) {
    unsigned order=variant_order[contact_pattern];
    if(bs2_generate_flight(flight_data,flight_size,contact_pattern,&variant_order[contact_pattern],flight_path,&flight)){
     ready=0; phase=AIM; return;
+   }
+   if(game_mode){
+    if(bs2_field_begin(live_field,&at_bat,contact_pattern,order)){field_failure();return;}
+    if(bs2_start_ball(&moving_ball,&flight)){field_failure();return;}
+    bs2_move_ball(&moving_ball);
+    motion_ticks=1;contact_started=now;
+    outs_before=at_bat.play[6];live_tick=0;field_started=now;phase=BATTED;
+    advance_live_field(1);return;
    }
    is_ground=(contact_pattern>=BS2_GROUND_OUT && contact_pattern<BS2_GROUND_OUT+3) ||
              (contact_pattern>=BS2_SINGLE && contact_pattern<BS2_DOUBLE);
@@ -305,16 +358,15 @@ static void update_appearance(void) {
    ++motion_ticks;
   }
  }
+ /* Finish the recovered swing while defense runs on the same clock. */
+ if(game_mode && phase==BATTED){
+  unsigned swing_tick=(now-swing_started)/20u;
+  if(swing_tick && bs2_swing_art_frame(preset==1,swing_tick)==
+                   bs2_swing_art_frame(preset==1,swing_tick-1))phase=FIELDING;
+  advance_live_field((now-field_started)/20u+1);
+  return;
+ }
  if(phase==BATTED && (now-contact_started)/20u>=flight.count){
-  if(game_mode && !have_field){
-   if(contact_pattern/3!=BS2_FOUL/3){consecutive_walks=0;ara_single=0;}
-   unsigned before=at_bat.play[0x142];
-   game_result=bs2_game_contact(&game,&at_bat,contact_pattern,&swing_seed);
-   if(game_result<0){ready=0;phase=AIM;return;}
-   runs_added=at_bat.play[0x142]-before;
-   phase=game_result==GAME_FOUL?FOUL:COMPLETE;
-   return;
-  }
   if(have_field){
    at_bat.play[0xb]=at_bat.play[0x1e]=at_bat.play[0x1f]=0;
    field_started=contact_started+flight.count*20u;phase=FIELDING;
@@ -325,6 +377,7 @@ static void update_appearance(void) {
    phase=FOUL;
   }else phase=CONTACT;
  }
+ if(game_mode && (phase==FIELDING || phase==WALKING)){advance_live_field((now-field_started)/20u+1);return;}
  if(phase==FIELDING){
   unsigned field_tick=(now-field_started)/20u+1;
   int next;
@@ -335,29 +388,17 @@ static void update_appearance(void) {
                                                      occupied_fly_data,occupied_fly_size,field_tick);
   else next=bs2_step_fly_out(&at_bat,&field,field_tick);
   if(next<0){ready=0;phase=AIM;}
-  else if(next && game_mode){
-   runs_added=at_bat.play[0x142]-runs_before_pitch;
-   if(is_homer)game_result=GAME_HOMER;
-   else if(is_force)game_result=force_defense.outs_made==2 ? GAME_DOUBLE_PLAY :
-                               force_play.second_tick ? GAME_FORCE : GAME_GROUND;
-   else if(!is_ground)game_result=runs_added ? GAME_SAC_FLY : GAME_FLY;
-   else game_result=at_bat.first_base_slot ? GAME_SINGLE : GAME_GROUND;
-   ++game.appearances;
-   if(game_result==GAME_SINGLE || is_homer)++game.hits;
-   if(is_homer)++game.homers;
-   consecutive_walks=0;
-   ara_single=game_result==GAME_SINGLE && preset==1 && field.group==4 && field.order==0;
-   phase=COMPLETE;
-  }else if(next)phase=FIELD_COMPLETE;
+  else if(next)phase=FIELD_COMPLETE;
  }
  if(phase==JUDGMENT){
   int state=bs2_taken_pitch_next_state(&at_bat,(now-judge_started)/20u,flow_effect,NULL);
   if(state<0){ready=0;phase=AIM;}
-  else if(game_mode && state>0 && at_bat.batter_reserved &&
-          (last_call!=3 || (!at_bat.first_base_slot && (at_bat.second_base_slot || at_bat.third_base_slot)) ||
-           (!at_bat.second_base_slot && at_bat.third_base_slot))){
-   /* Discontinuous occupied bases have no matching walk minimap yet. */
-   ara_single=0;consecutive_walks=0;
+  else if(game_mode && state==24 && last_call==3){
+   if(bs2_field_begin(live_field,&at_bat,-1,0)){field_failure();return;}
+   outs_before=at_bat.play[6];live_tick=0;field_started=judge_started+31u*20u;phase=WALKING;
+   advance_live_field(1);return;
+  }
+  else if(game_mode && state>0 && at_bat.batter_reserved){
    unsigned before=at_bat.play[0x142];
    game_result=bs2_game_judged(&game,&at_bat);
    if(game_result<0){ready=0;phase=AIM;return;}
@@ -379,12 +420,7 @@ static void update_appearance(void) {
  if(phase==WALKING){
   int next=bs2_step_walk(&at_bat,&walk,&walk_play,(now-field_started)/20u+1);
   if(next<0){ready=0;phase=AIM;}
-  else if(next && game_mode){
-   ++game.appearances;++game.walks;++consecutive_walks;
-   ara_single=0;game_result=GAME_WALK;
-   runs_added=at_bat.play[0x142]-runs_before_pitch;
-   phase=COMPLETE;
-  }else if(next)phase=WALK_COMPLETE;
+  else if(next)phase=WALK_COMPLETE;
  }
 }
 
@@ -473,6 +509,18 @@ static enum Click click_target(HWND window,POINT point){
  return FIELD;
 }
 
+static void draw_live_field(void){
+ static uint32_t pixels[480*320];
+ const BS2FieldSprite *commands=NULL;
+ int count=bs2_field_sprites(live_field,&commands);
+ if(count<0)return;
+ bs2_field_paint(&field_art,commands,(unsigned)count,pixels);
+ BITMAPINFO info={0};
+ info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+ info.bmiHeader.biWidth=480;info.bmiHeader.biHeight=-320;
+ info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+ SetDIBitsToDevice(canvas,0,0,480,320,0,0,0,320,pixels,&info,DIB_RGB_COLORS);
+}
 static void draw_defense_map(unsigned tick) {
  const uint8_t *commands;
  const uint8_t *map_data=is_ground?ground_data:fly_data;
@@ -630,7 +678,8 @@ static void render(void){
  }
  if(taking){
   if(game_mode){
-   if(phase==FIELDING || phase==WALKING)draw_defense_map((GetTickCount()-field_started)/20u+1);
+   if(phase==FIELDING || phase==WALKING ||
+      (phase==COMPLETE && !game_break && !game_final && game_result!=GAME_STRIKEOUT))draw_live_field();
    game_panel();
    return;
   }
@@ -777,6 +826,11 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   simulation=(const uint8_t *)LockResource(LoadResource(instance,raw));
   simulation_size=SizeofResource(instance,raw);
   if(!simulation || !simulation_size)return -1;
+  raw=FindResourceA(instance,MAKEINTRESOURCEA(114),MAKEINTRESOURCEA(10));
+  if(!raw)return -1;
+  field_image=LockResource(LoadResource(instance,raw));field_image_size=SizeofResource(instance,raw);
+  raw=FindResourceA(instance,MAKEINTRESOURCEA(115),MAKEINTRESOURCEA(10));
+  if(!raw || bs2_field_art_open(&field_art,LockResource(LoadResource(instance,raw)),SizeofResource(instance,raw)))return -1;
   if(game_mode)reset_appearance();
   art_dc=CreateCompatibleDC(canvas);
   fields[0]=load_art(instance,FIELD_RIGHT);
@@ -872,6 +926,7 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
  }
  case WM_PRINTCLIENT:paint_window(window,(HDC)w);return 0;
  case WM_DESTROY:
+  bs2_field_close(live_field);live_field=NULL;
   if(art_dc)DeleteDC(art_dc);
   if(fields[0])DeleteObject(fields[0]);
   if(fields[1])DeleteObject(fields[1]);

@@ -140,11 +140,21 @@ if '--game' in sys.argv[2:]:
         assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
         innings = set()
         saw_flight = saw_field = False
+        field_sample = None
+        saw_animated_field = False
 
         def resolved():
-            global saw_flight, saw_field
+            global saw_flight, saw_field, field_sample, saw_animated_field
             text = title()
             assert ' | Error' not in text, text
+            if ' | Fielding |' in text and not saw_animated_field:
+                field_view = capture(hwnd).crop((0,80,480,320)).convert('RGB')
+                if field_sample is None:
+                    assert sum(count for count,color in field_view.getcolors(480*320)
+                               if color != (0,0,0)) > 480*100, 'Field artwork missing'
+                    field_sample = field_view
+                else:
+                    saw_animated_field = bool(ImageChops.difference(field_sample,field_view).getbbox())
             saw_flight |= ' | Ball in play |' in text
             saw_field |= ' | Fielding |' in text or 'runners advancing' in text
             return text.endswith(' | Ready') or ' | Ready |' in text or ' | Complete' in text
@@ -153,7 +163,7 @@ if '--game' in sys.argv[2:]:
             text = title()
             innings.add(int(text.split(' | Inning ')[1].split(' |')[0]))
             if ' | Final - ' in text:
-                assert set(range(1, 10)) <= innings and saw_flight and saw_field
+                assert set(range(1, 10)) <= innings and saw_flight and saw_field and saw_animated_field
                 print(f'Full game completed with mouse input in {action} actions. {text}')
                 click()
                 assert 'Inning 1 | Score 0-0 | Slot 1 | Pitch 0 | Ready' in title()

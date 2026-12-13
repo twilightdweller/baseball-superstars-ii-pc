@@ -11,7 +11,9 @@ with open(sys.argv[1],'rb') as f:
 count=0
 with zipfile.ZipFile(sys.argv[2]) as z:
  for resource in ['ui/title','mainui/main_title','stadium/attack','stadium/fence',
-                  'ace/pitcher_celine','ace/batter_medica','ace/batter_ara','ball']:
+                  'ace/pitcher_celine','ace/batter_medica','ace/batter_ara','ball',
+                  'stadium/defense','stadium/event_zone','defender','ace/defender_celine',
+                  'ace/defender_ara','ace/defender_medica','ui/game_ui_info']:
   name='assets/'+resource+'.pzx'
   for idx,w,h,pal,payload in frames(z.read(name)):
    expected=render(w,h,pal,payload)

@@ -1,0 +1,80 @@
+#include "field_raster.h"
+#include <string.h>
+
+typedef struct {
+    uint16_t sheet,frame;
+    int16_t dx,dy;
+    uint16_t x,y,w,h;
+} Region;
+_Static_assert(sizeof(Region)==16,"Field atlas record width");
+
+int bs2_field_art_open(BS2FieldArt *art,const void *data,size_t size){
+    const uint8_t *p=data;
+    uint32_t n[3];
+    if(!art || !p || size<4112 || memcmp(p,"ART2",4))return -1;
+    memcpy(n,p+4,sizeof n);
+    if(!n[0] || !n[1] || n[2]>(size-4112)/sizeof(Region))return -1;
+    size_t pos=4112+(size_t)n[2]*sizeof(Region);
+    if((uint64_t)n[0]*n[1]!=(size-pos)/4 || (size-pos)%4)return -1;
+    for(unsigned i=0;i<n[2];++i){
+        Region r;
+        memcpy(&r,p+4112+i*sizeof r,sizeof r);
+        if((unsigned)r.x+r.w>n[0] || (unsigned)r.y+r.h>n[1])return -1;
+    }
+    *art=(BS2FieldArt){p+4112,p+16,(const uint32_t *)(p+pos),n[0],n[2]};
+    return 0;
+}
+static uint32_t blend_pixel(const uint8_t *table,uint32_t src,uint32_t dst){
+    const uint8_t *fg=table+256*(src>>24),*bg=fg+128;
+    unsigned red=fg[2*((src>>19)&31)]+bg[2*((dst>>19)&31)];
+    unsigned green=fg[2*((src>>10)&63)+1]+bg[2*((dst>>10)&63)+1];
+    unsigned blue=fg[2*((src>>3)&31)]+bg[2*((dst>>3)&31)];
+    return 0xff000000u | ((red*255/31)<<16) | ((green*255/63)<<8) | (blue*255/31);
+}
+static void sprite(const BS2FieldArt *art,const BS2FieldSprite *op,uint32_t *screen){
+    unsigned lo=0,hi=art->count;
+    uint32_t key=((uint32_t)op->sheet<<16)|op->frame;
+    while(lo<hi){
+        unsigned mid=lo+(hi-lo)/2;
+        Region r;
+        memcpy(&r,art->index+mid*sizeof r,sizeof r);
+        uint32_t other=((uint32_t)r.sheet<<16)|r.frame;
+        if(other<key)lo=mid+1;
+        else hi=mid;
+    }
+    for(;lo<art->count;++lo){
+        Region r;
+        memcpy(&r,art->index+lo*sizeof r,sizeof r);
+        if(r.sheet!=op->sheet || r.frame!=op->frame)break;
+        int mirror=op->op==17;
+        int x=op->x+(mirror && op->sheet!=11?-r.dx-(int)r.w:r.dx),y=op->y+r.dy;
+        int x0=x<0?-x:0,y0=y<0?-y:0;
+        int x1=r.w<480-x?r.w:480-x,y1=r.h<320-y?r.h:320-y;
+        for(int row=y0;row<y1;++row){
+            const uint32_t *src=art->pixels+((size_t)r.y+row)*art->width+r.x;
+            for(int col=x0;col<x1;++col){
+                uint32_t pixel=src[mirror?(int)r.w-1-col:col];
+                if(!(pixel>>24))continue;
+                uint32_t *dst=screen+(y+row)*480+x+col;
+                if(op->op==11)pixel=0xff000000u;
+                else if((pixel>>24)<16)pixel=blend_pixel(art->blend,pixel,*dst);
+                *dst=pixel;
+            }
+        }
+    }
+}
+void bs2_field_paint(const BS2FieldArt *art,const BS2FieldSprite *ops,unsigned count,uint32_t *screen){
+    unsigned order[512],n=0;
+    memset(screen,0,480*320*sizeof(*screen));
+    if(count>512)return;
+    for(unsigned i=0;i<count;++i){
+        if(ops[i].depth==INT32_MIN){sprite(art,ops+i,screen);continue;}
+        unsigned j=n++;
+        while(j && ops[order[j-1]].depth>ops[i].depth){
+            order[j]=order[j-1];
+            --j;
+        }
+        order[j]=i;
+    }
+    for(unsigned i=0;i<n;++i)sprite(art,ops+order[i],screen);
+}
