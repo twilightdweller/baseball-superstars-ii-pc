@@ -10,6 +10,8 @@ struct BS2LiveField {
     Machine machine;
     unsigned tick, inning, finished, sprite_count;
     BS2FieldSprite sprites[512];
+    BS2TrailLine lines[20];
+    unsigned line_count,alpha;
     uint8_t id[4];
 };
 static uint32_t little(const uint8_t *p){uint32_t v;memcpy(&v,p,4);return v;}
@@ -48,6 +50,18 @@ invalid:
     bs2_field_close(f);return NULL;
 }
 void bs2_field_close(BS2LiveField *f){if(f){free(f->machine.memory);free(f);}}
+/* The only mutable allocation outside the struct is the translated address
+   space. Variant and image pointers refer to immutable executable resources. */
+BS2LiveField *bs2_field_copy(const BS2LiveField *src){
+    if(!src)return NULL;
+    BS2LiveField *copy=malloc(sizeof *copy);
+    if(!copy)return NULL;
+    *copy=*src;
+    copy->machine.memory=malloc(FIELD_MEMORY);
+    if(!copy->machine.memory){free(copy);return NULL;}
+    memcpy(copy->machine.memory,src->machine.memory,FIELD_MEMORY);
+    return copy;
+}
 uint32_t bs2_field_fault(BS2LiveField *f,uint32_t *address){
     if(!f)return 1;if(address)*address=f->machine.address;return f->machine.failed;
 }
@@ -73,6 +87,15 @@ static int service(BS2LiveField *f){
     case 0x17daa0:r[0]=SPRITES+b*256;break;
     case 0x17dc04:r[0]=SPRITES+b*256+128;break;
     case 0x192500:break;
+    case 0x18893c: /* MC_grpSetContext */
+        if(b==4)f->alpha=n&255;
+        break;
+    case 0x7cde0:f->alpha=255;break;
+    case 0x7ed78: /* CGsGraphics::DrawLine */
+        if(f->line_count>=20){fault(m,pc);break;}
+        f->lines[f->line_count++]=(BS2TrailLine){(int32_t)b,(int32_t)n,(int32_t)r[3],
+            (int32_t)W(r[13]),(uint16_t)W(r[13]+4),(uint16_t)f->alpha};
+        break;
     case TILE_DRAW:
         append_sprite(f,b,n,0x80000000u,11,(a-TILE_BASE)/32,r[3],W(r[13]));break;
     case 0xd3938: /* Direct PZX overlay in DrawDefenseGround. */
@@ -153,13 +176,33 @@ static int occupants(BS2LiveField *f,uint8_t *slots){
     }
     return m->failed?-1:0;
 }
-int bs2_field_begin(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order){
+static int begin_play(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order,
+                      uint32_t seed,int game,BS2Flight *flight){
     if(!f || !ab || ab->batting_slot>8 || ab->play[6]>2 || ab->play[9] ||
        (pattern!=-1 && ((unsigned)pattern>=24 || order>=f->machine.counts[pattern])))return -1;
     Machine *m=&f->machine;
     int walk=pattern==-1;
     uint32_t env=W(ENV);
     if(f->inning!=ab->play[0x12f])call(f,0xc84d4,RM,0,0);
+    if(game){
+        /* Return from simulation (0x178aec), then select pitch (0x17acc2).
+           Reload the runner AI before it can publish last inning's runners. */
+        if(f->inning!=ab->play[0x12f]){
+            call(f,0xac3f0,DEFENSE,0,0);
+            call(f,0x982f0,RM,0,0);
+            call(f,0x99bac,0,0,0);
+            call(f,0x97aa4,1,0,0);
+        }
+        call(f,0x981b8,RM,1,0);
+        call(f,0x982f0,RM,0,0);
+        call(f,0x99bac,0,0,0);
+        call(f,0x97aa4,1,0,0);
+        /* INIT_HANDLER_GSTATE_PITCH and contact event 0x6aa. */
+        SW(0x1fbad8,GAME);
+        call(f,0x163c0c,15,0,0);
+        SW(0x1fbad8,PITCH);
+        if(!walk)call(f,0x981b8,RM,1,0);
+    }
     f->inning=ab->play[0x12f];
     SB(ATT_ENTRY+0x32,ab->batting_slot);
     SB(ATT_ENTRY+0x295,walk?1:0);SB(ATT_ENTRY+0x297,(ab->batting_slot+1)%9);
@@ -173,15 +216,60 @@ int bs2_field_begin(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order){
     }
     memcpy(m->memory+PLAY,ab->play,sizeof(ab->play));
     SB(PLAY+0x11,walk?0:1);SB(PLAY+0x26,walk?2:1);SW(env+0xc0,walk?2:1);
+    if(game)SW(SEED,seed);
     if(!walk){
         const uint8_t *variant=m->variants[pattern]+8*order;
+        if(game){
+            /* CCLGame embeds the batting ball at +0xe8. Keep it separate from
+               CBBGGameRun, whose live lineup pointers overlap that buffer. */
+            const uint32_t batting=0x620000,ball=batting+0xe8;
+            SW(0x1fbad8,batting);
+            call(f,0xb9728,ball,0,0);
+            call(f,0xaa910,(unsigned)pattern,little(variant),0);
+            unsigned count=W(ball+0x9b0);
+            if(m->failed || !count || count>150 || count!=W(ball+0x750)){
+                fault(m,0xaa910);return -1;
+            }
+            *flight=(BS2Flight){m->memory+ball+0x48,count,0};
+        }
         SW(0x1fbad8,GAME);
         call(f,0x163c0c,(unsigned)pattern,little(variant),0);
-        SW(SEED,little(variant+4));
+        if(!game)SW(SEED,little(variant+4));
     }
     call(f,0xad114,DEFENSE,0,0);SW(0x1fbad8,PITCH);
     f->tick=0;f->finished=0;f->sprite_count=0;
     return m->failed?-1:0;
+}
+int bs2_field_begin(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order){
+    return begin_play(f,ab,pattern,order,0,0,NULL);
+}
+int bs2_field_begin_game(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned *order,
+                         uint32_t seed,BS2Flight *flight){
+    if(pattern==-1)return begin_play(f,ab,-1,0,seed,1,NULL);
+    if(!order || !flight || begin_play(f,ab,pattern,*order,seed,1,flight))return -1;
+    *order=(*order+1)%f->machine.counts[pattern];
+    return 0;
+}
+uint32_t bs2_field_seed(BS2LiveField *f){
+    Machine *m=&f->machine;
+    return W(SEED);
+}
+/* Keep the APK's integer clipping and endpoint rounding before rasterization. */
+static void clip_lines(BS2LiveField *f){
+    Machine *m=&f->machine;
+    const uint32_t coords=0x618000;
+    unsigned visible=0;
+    for(unsigned i=0;i<f->line_count && !m->failed;++i){
+        BS2TrailLine line=f->lines[i];
+        memcpy(m->memory+coords,&line,16);
+        m->r[3]=coords+8;
+        SW(FIELD_STACK,coords+12);
+        if(call(f,0x7ca90,0x615000,coords,coords+4)){
+            memcpy(&line,m->memory+coords,16);
+            f->lines[visible++]=line;
+        }
+    }
+    f->line_count=visible;
 }
 int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab){
     if(!f || !ab || f->finished)return -1;
@@ -200,7 +288,12 @@ int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab){
     call(f,0xaecf8,MAP,0,0);
     call(f,0xaf840,MAP,0,0);
     call(f,0xaedbc,MAP,0,0);
+    f->line_count=0;
+    f->alpha=255;
     call(f,0xaf430,MAP,0,0);
+    call(f,0xaf104,MAP,0,0);
+    call(f,0xaf20c,MAP,0,0);
+    clip_lines(f);
     if(m->failed)return -1;
     uint8_t slots[3];
     if(occupants(f,slots))return -1;
@@ -222,4 +315,10 @@ int bs2_field_sprites(const BS2LiveField *f,const BS2FieldSprite **commands){
     if(!f || !commands || f->machine.failed)return -1;
     *commands=f->sprites;
     return (int)f->sprite_count;
+}
+
+int bs2_field_lines(const BS2LiveField *f,const BS2TrailLine **lines){
+    if(!f || !lines || f->machine.failed)return -1;
+    *lines=f->lines;
+    return (int)f->line_count;
 }

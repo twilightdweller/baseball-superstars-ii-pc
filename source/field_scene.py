@@ -16,6 +16,16 @@ def setup_scene(arm, archive):
     from extract_batted_flight import DEFENSE
     arm.call(0xb0950, DRAW)
     arm.put(DRAW+4, arm.word(DEFENSE+4))
+    arm.put(DRAW+0x3c, 0x67a000)  # Orderly draw queue, consumed by the host.
+    arm.put(SPRITES+12, 0x68b000)
+    ball = archive.read('assets/ball.pzx')
+    frames_offset = struct.unpack_from('<I', ball, 8)[0]
+    arm.put(0x68b010, struct.unpack_from('<H', ball, frames_offset+1)[0])
+    # CGsGraphics clipping rectangle and RGB565 surface for LineDDAFixedPoint.
+    arm.put(0x615008, 0x616000)
+    arm.put(0x616000, 0x617000)
+    arm.cpu.mem_write(0x616048, struct.pack('<4h',0,0,480,320))
+    arm.cpu.mem_write(0x617000, struct.pack('<5I',480,320,0,16,0x700000))
     arm.put(DEFENSE+0x28, SPRITES+100*256)
     arm.put(DEFENSE+0x30, SPRITES+101*256)
     # The original home-run initializer looks up effect animation 7 here.

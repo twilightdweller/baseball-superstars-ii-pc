@@ -1,5 +1,6 @@
 #include "field_raster.h"
 #include <string.h>
+#include <stdlib.h>
 
 typedef struct {
     uint16_t sheet,frame;
@@ -75,7 +76,37 @@ static void sprite(const BS2FieldArt *art,const BS2FieldSprite *op,uint32_t *scr
         }
     }
 }
-void bs2_field_paint(const BS2FieldArt *art,const BS2FieldSprite *ops,unsigned count,uint32_t *screen){
+/* CGsGraphics::LineDDAFixedPoint, 0x7df64. Draw both clipped endpoints. */
+static void draw_line(const BS2TrailLine *line,uint32_t *screen){
+    int x=line->x,y=line->y;
+    if((unsigned)x>=480 || (unsigned)y>=320 || (unsigned)line->end_x>=480 ||
+       (unsigned)line->end_y>=320)return;
+    int dx=abs(line->end_x-x),dy=abs(line->end_y-y);
+    int sx=x<line->end_x?1:-1,sy=y<line->end_y?1:-1;
+    int distance=dx>=dy?dx:dy;
+    if(!distance)return;
+    int step=((dx>=dy?dy:dx)<<16)/distance;
+    int fraction=-32767;
+    unsigned alpha=line->alpha,back=255-alpha;
+    unsigned r=line->color>>11,g=(line->color>>5)&63,b=line->color&31;
+    for(int i=0;i<=distance;++i){
+        if(fraction>0){
+            if(dx>=dy)y+=sy;
+            else x+=sx;
+            fraction-=65536;
+        }
+        uint32_t *dst=screen+480*y+x;
+        uint32_t old=*dst;
+        *dst=alpha?rgb((r*alpha+((old>>19)&31)*back)>>8,
+                       (g*alpha+((old>>10)&63)*back)>>8,
+                       (b*alpha+((old>>3)&31)*back)>>8):rgb(r,g,b);
+        if(dx>=dy)x+=sx;
+        else y+=sy;
+        fraction+=step;
+    }
+}
+void bs2_field_paint(const BS2FieldArt *art,const BS2FieldSprite *ops,unsigned count,
+                     const BS2TrailLine *lines,unsigned line_count,uint32_t *screen){
     unsigned order[512],n=0;
     memset(screen,0,480*320*sizeof(*screen));
     if(count>512)return;
@@ -88,5 +119,6 @@ void bs2_field_paint(const BS2FieldArt *art,const BS2FieldSprite *ops,unsigned c
         }
         order[j]=i;
     }
+    for(unsigned i=0;i<line_count;++i)draw_line(lines+i,screen);
     for(unsigned i=0;i<n;++i)sprite(art,ops+order[i],screen);
 }

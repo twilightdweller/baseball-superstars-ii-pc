@@ -138,7 +138,7 @@ def generate(archive, directory):
     def region(pc):return types[regions[bisect_right(regions,pc)-1]]
     work={a for a in starts if 0x95000<=a<0xbc600 or 0xbcb00<=a<0xbdff0 or
           0xc0000<=a<0xc39b0 or 0xc8000<=a<0xc9700}
-    work.update((0x1b2790,0x1b1368,0x163c0c,0x16bc54,0x164264,0xcc67c,0xd7f64,0xd7ed4,0xec2ec,0xd8230,0x188908,0x17f204))
+    work.update((0x7ca90,0x1b2790,0x1b1368,0x163c0c,0x16bc54,0x164264,0xcc67c,0xd7f64,0xd7ed4,0xec2ec,0xd8230,0x188908,0x17f204))
     # Include event callbacks and the ARM-to-Thumb vtable thunks for DoEvent.
     for sym in elf.get_section_by_name('.dynsym').iter_symbols():
         if any(n in sym.name for n in ('CBBMovable','CBBEvt','CBBState','CBBGEntry','CBBGFlowMgr','DoEvent','EndOfDefense','JudgeDefense','CBBGRuleEngine','CBBGPlayData')):

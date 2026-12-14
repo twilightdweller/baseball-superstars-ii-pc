@@ -90,7 +90,7 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Milestones
 
-**Checkpoint 30 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
+**Checkpoint 31 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
 
 | Milestone | Share of full port | Estimated complete | What works and what is next |
 | --- | ---: | ---: | --- |
@@ -103,7 +103,9 @@ To see the two-out decision with the same seed, start a fresh process and take t
 | Original game modes, saves and progression | 28% | 0% | The currency encoding and optional grant have isolated tests. Playable modes, team progression and save/load integration remain. |
 | Audio, input, presentation and release testing | 12% | 10% | Mouse-only batting, keyboard controls, an inning line score and a final screen work. Audio, original touch menus and release testing remain. |
 
-The field renderer uses the fixed matchup's defender palette, blended shadows and color effects. Across three plays, 264 complete field frames matched a reference using the APK's RGB565 drawing routines. Both renderers used the same scene commands. Ball trails, particles, celebrations and the transition from the batter's view still need comparison with Android. See [checkpoint 30](source/CHECKPOINT-30.md).
+Game mode now carries the random state from swing selection through batting flight, live defense and the next pitch. The field renderer draws fading ball trails. Across three plays, 264 field frames matched the APK's RGB565 drawing routines using the same scene commands. Other particles, celebrations and the camera transition still need comparison. See [checkpoint 31](source/CHECKPOINT-31.md).
+
+**Known fielding failures.** A missed catch can leave two runners on one base. A walk after a fly out can stall. If the game reports an unresolved play or fielding runs for 12 seconds, click the field or press Space to restore the start of that pitch. Change the swing timing or take the pitch. Identical input can repeat the failure.
 
 ## Implementation and verification
 
@@ -129,7 +131,7 @@ The occupied-base test compares six original plays across all three starting out
 
 The empty-base fielding comparisons cover 51 outs on throws, 45 safe finishes and 36 catches. Occupied fly balls add 84 plays and 4,752 frames, including 16 early out calls, two scoring tag-ups and 56 next pitches. Earlier tests cover 6,518 original collision calls and 53,906 batted-ball motion updates.
 
-The batting build uses a fixed matchup and a 20 ms display step. Native C generates the batting-view path from the original launch position and velocity. Across 1,232 variants, 950 need only those inputs, 196 also use an extracted fence reflection and 86 use extracted rebound velocities. The original foul verdict remains a build input. The solver matched all 51,442 positions and three additional launches with altered velocities. Arbitrary stadium collisions and random seeds remain open.
+The practice build uses a fixed matchup and a 20 ms display step. Native C generates the batting-view path from the original launch position and velocity. Across 1,232 variants, 950 need only those inputs, 196 also use an extracted fence reflection and 86 use extracted rebound velocities. The original foul verdict remains a build input. The solver matched all 51,442 positions and three additional launches with altered velocities. Arbitrary stadium collisions and random seeds remain open.
 
 For practice mode, the build runs the nine original fielder AIs and the batter-runner, collecting their minimap draws, candidate collision inputs, throw timing and each batter's starting position, destination and speed. On supported grounders, Windows moves the runners each tick and checks whether a fielder receives the ball before the forced runner reaches the bag. The stored ending guards against displaying a minimap for a different result. Practice uses pursuit and throws recorded at extraction time. The practice lineup alternates the two batters.
 
