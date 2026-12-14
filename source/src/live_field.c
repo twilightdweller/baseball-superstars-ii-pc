@@ -1,14 +1,12 @@
-#include "field_machine.h"
-#include "live_field.h"
+#include "runtime.h"
 #include <limits.h>
 
 /* Locals and relocated globals in the single supported Android build. */
-enum { PLAY=0x490000, DEFENSE=0x4a0000, GAME=0x440000, ENV=0x1f9d44,
-       DEFENSE_STATIC=0x1f9d4c,
-       ATT_ENTRY=0x512000, DEF_ENTRY=0x512400, RM=0x580000, RUNNERS=0x570000,
-       SEED=0x2fd35c, PITCH=0x610000, MAP=0x5c0000 };
+enum { DEFENSE=0x4a0000, GAME=0x440000, ENV=0x1f9d44,
+       DEFENSE_STATIC=0x1f9d4c, PITCH=0x610000, MAP=0x5c0000 };
 struct BS2LiveField {
     Machine machine;
+    RuntimePlatform *platform;
     unsigned tick, inning, finished, sprite_count;
     BS2FieldSprite sprites[512];
     BS2TrailLine lines[20];
@@ -22,20 +20,21 @@ static int object_index(uint32_t p){
     return (int)((p-0x590000)/512);
 }
 
-BS2LiveField *bs2_field_open(const void *image,size_t size){
+BS2LiveField *runtime_open(const void *image,size_t size,RuntimePlatform *platform){
     const uint8_t *data=image;
-    if(!data || size<20 || memcmp(data,"FLD1",4))return NULL;
+    if(!data || size<20 || memcmp(data,platform?"RTM1":"FLD1",4))return NULL;
     uint32_t pages=little(data+8),variants=little(data+12);
     if(variants>size-20 || pages>(size-20-variants)/260 ||
        20+(size_t)variants+(size_t)pages*260!=size)return NULL;
     BS2LiveField *f=calloc(1,sizeof(*f));
     if(!f)return NULL;
+    f->platform=platform;
     Machine *m=&f->machine;
     m->memory=calloc(1,FIELD_MEMORY);
     if(!m->memory){free(f);return NULL;}
     m->image=data;m->image_size=size;m->heap=little(data+4);m->ball=little(data+16);
     size_t pos=20;
-    for(unsigned i=0;i<24;i++){
+    for(unsigned i=0;!platform && i<24;i++){
         if(pos+4>20+(size_t)variants)goto invalid;
         unsigned n=little(data+pos);pos+=4;
         if(n>(20+variants-pos)/8)goto invalid;
@@ -47,9 +46,13 @@ BS2LiveField *bs2_field_open(const void *image,size_t size){
         if(!valid(m,a,256))goto invalid;
         memcpy(m->memory+a,data+pos+4,256);
     }
+    if(m->heap<0x1000 || m->heap>=0xc00000)goto invalid;
     return f;
 invalid:
     bs2_field_close(f);return NULL;
+}
+BS2LiveField *bs2_field_open(const void *image,size_t size){
+    return runtime_open(image,size,NULL);
 }
 void bs2_field_close(BS2LiveField *f){if(f){free(f->machine.memory);free(f);}}
 /* The only mutable allocation outside the struct is the translated address
@@ -81,9 +84,21 @@ static void append_sprite(BS2LiveField *f,uint32_t x,uint32_t y,uint32_t depth,
     f->sprites[f->sprite_count++]=(BS2FieldSprite){(int32_t)x,(int32_t)y,(int32_t)depth,
         (uint16_t)sheet,(uint16_t)frame,(uint16_t)op,(uint16_t)parameter};
 }
+uint32_t runtime_alloc(Machine *m,uint32_t bytes){
+    uint32_t size=bytes?(bytes+7)&~7u:8;
+    if(size<bytes || m->heap>0xc00000 || size>0xc00000-m->heap){
+        fault(m,m->pc);return 0;
+    }
+    uint32_t ptr=m->heap;
+    m->heap+=size;
+    return ptr;
+}
 static int service(BS2LiveField *f){
     Machine *m=&f->machine;
     uint32_t *r=m->r,a=r[0],b=r[1],n=r[2],pc=m->pc;
+    if(f->platform && runtime_service(m,f->platform)){
+        m->pc=r[14]&~1u;return 1;
+    }
     if(bs2_field_skipped(pc)){
         if(pc==0xc60b0 || pc==0xc6394 || pc==0xc38f0)r[0]=0;
     }else switch(pc){
@@ -125,18 +140,18 @@ static int service(BS2LiveField *f){
         if(dst>=0 && src>=0)f->id[dst]=f->id[src];
         return 0; /* Run the original assignment as well. */
     }
-    case 0x17ee70:r[0]=0x5b2000;break;
+    case 0x17ee70:
+        if(f->platform)return 0; /* Run the translated data manager's GetOption. */
+        r[0]=0x5b2000;break;
     case 0xd8ea0:
         if(a!=ATT_ENTRY && a!=DEF_ENTRY){fault(m,pc);break;}
         r[0]=a==ATT_ENTRY?0x514000:0x513000;break;
-    case 0x7764c:if(valid(m,a,n) && valid(m,b,n))memmove(m->memory+a,m->memory+b,n);break;
+    case 0x77784:case 0x7764c:
+        if(valid(m,a,n) && valid(m,b,n))memmove(m->memory+a,m->memory+b,n);
+        break;
     case 0x77850:if(valid(m,a,n))memset(m->memory+a,b&255,n);break;
     case 0x189af8:case 0x18d294:break;
-    case 0x189b18:case 0x18d2a4:case 0x18d2ac:{
-        uint32_t size=(a+7)&~7u;
-        if(size<a || size>0xc00000-m->heap){fault(m,pc);break;}
-        r[0]=m->heap;m->heap+=size?size:8;break;
-    }
+    case 0x189b18:case 0x18d2a4:case 0x18d2ac:r[0]=runtime_alloc(m,a);break;
     case 0x1baef8:r[0]=b?a/b:0;break;
     case 0x1bafa4:r[0]=b?a/b:0;r[1]=b?a%b:a;break;
     case 0x1bafbc:r[0]=quotient(a,b);break;
@@ -162,11 +177,12 @@ static int service(BS2LiveField *f){
     }
     m->pc=r[14]&~1u;return 1;
 }
-static uint32_t call(BS2LiveField *f,uint32_t pc,uint32_t a,uint32_t b,uint32_t c){
+Machine *runtime_machine(BS2LiveField *f){return &f->machine;}
+uint32_t runtime_enter(BS2LiveField *f,uint32_t pc,uint32_t stop,uint32_t a,uint32_t b,uint32_t c){
     Machine *m=&f->machine;
     m->pc=pc;m->r[0]=a;m->r[1]=b;m->r[2]=c;m->r[13]=FIELD_STACK;m->r[14]=FIELD_RETURN+1;
-    for(unsigned i=0;!m->failed && m->pc!=FIELD_RETURN;++i){
-        if(i==6000000){fault(m,m->pc);break;}
+    for(unsigned i=0;!m->failed && m->pc!=stop;++i){
+        if(i==6000000 || m->pc==FIELD_RETURN){fault(m,m->pc);break;}
         if(!service(f))bs2_field_dispatch(m);
     }
     return m->r[0];

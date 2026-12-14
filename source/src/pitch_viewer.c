@@ -81,13 +81,13 @@ static const char *const fielders[] = {"Pitcher", "Catcher", "First baseman", "S
  "Third baseman", "Shortstop", "Outfielder", "Outfielder", "Outfielder"};
 static int swing_frame = -1, swing_checked, contact_pattern;
 static uint32_t swing_seed;
-static int game_mode, game_final, game_break, game_result, pickoff;
+static int game_mode, game_final, game_break, game_result, pickoff, cpu_error;
 static unsigned runs_added, runs_before_pitch;
 static uint8_t previous_inning[2];
 static BS2Point2 cpu_target;
 static BS2Game game;
-static const uint8_t *simulation;
-static size_t simulation_size;
+static const uint8_t *match_data;
+static size_t match_size;
 static const char *const results[]={"Foul ball","Fly out","Ground out","Sacrifice","Single","Double",
  "Triple","Home run","Walk","Strikeout","Force out","Double play","Sacrifice fly"};
 static int fixed_practice_seed;
@@ -105,13 +105,13 @@ static void reset_appearance(void) {
  at_bat.play[0x12d] = 9;
  swing_frame = -1; swing_checked = 0; swing_seed = fixed_practice_seed ? practice_seed : GetTickCount();
  aim = 0; pitch_number = 0; last_call = 0; phase = AIM;
- game_break=game_final=pickoff=0;
+ game_break=game_final=pickoff=cpu_error=0;
  cpu_target=(BS2Point2){0};
- if(game_mode && simulation){
+ if(game_mode && match_data){
   preset=first_preset=1;
   selected=0;
   memset(variant_order,0,sizeof(variant_order));
-  if(bs2_game_start(&game,&at_bat,simulation,simulation_size,swing_seed))game.data=NULL;
+  if(bs2_game_start(&game,&at_bat,match_data,match_size,swing_seed))game.data=NULL;
  }
 }
 
@@ -167,8 +167,14 @@ static void take_or_restart(void) {
   if(!game_break){
    /* UpdateInning clears the oldest column before the break is drawn. */
    memcpy(previous_inning,at_bat.play+0x130+2*((at_bat.play[0x12f]+1)%9),2);
-   int next=bs2_game_next(&game,&at_bat);
-   if(next<0){ready=0;return;}
+   /* bb_rand is shared by pitching, defense and the CPU batting turn. */
+   BS2Game turn=game;
+   turn.cpu_seed=swing_seed;
+   int next=bs2_game_next(&turn,&at_bat,field_image,field_image_size);
+   cpu_error=next<0;
+   if(cpu_error)return;
+   game=turn;
+   swing_seed=game.cpu_seed;
    if(next==2){game_final=1;return;}
    preset=at_bat.batting_slot%2 ? 2 : 1;
    swing_frame=-1; swing_checked=0; have_field=0;
@@ -239,6 +245,7 @@ static void describe_bases(char *out, size_t size, const char *separator) {
 static const char *pitch_result(void) {
  if(game_mode){
   if(field_error[0])return field_error;
+  if(cpu_error)return "CPU turn failed. Click to retry";
   if(phase==FIELDING)return "Fielding";
   if(game_final)return at_bat.play[0x142]>at_bat.play[0x143]?"Final - You win":"Final - CPU wins";
   if(game_break)return "Inning break";
@@ -654,7 +661,8 @@ static void game_panel(void) {
  if(summary){
   unsigned last=p[0x12f]-(game_final?0u:1u);
   if(game_final)snprintf(text,sizeof(text),"FINAL    /    %s",p[0x142]>p[0x143]?"YOU WIN":"CPU WINS");
-  else snprintf(text,sizeof(text),"END OF %u    /    CPU scored %u",last,game.home_runs);
+  else snprintf(text,sizeof(text),"END OF %u    /    CPU scored %u on %u pitches",
+                last,game.home_runs,game.home_pitches);
   label(55,55,text,accent);
   label(55,89,"Inning",muted);
   label(55,111,"You",white);
@@ -909,9 +917,9 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   if(!occupied_fly_data || !occupied_fly_size)return -1;
   raw=FindResourceA(instance,MAKEINTRESOURCEA(113),MAKEINTRESOURCEA(10));
   if(!raw)return -1;
-  simulation=(const uint8_t *)LockResource(LoadResource(instance,raw));
-  simulation_size=SizeofResource(instance,raw);
-  if(!simulation || !simulation_size)return -1;
+  match_data=(const uint8_t *)LockResource(LoadResource(instance,raw));
+  match_size=SizeofResource(instance,raw);
+  if(!match_data || !match_size)return -1;
   raw=FindResourceA(instance,MAKEINTRESOURCEA(114),MAKEINTRESOURCEA(10));
   if(!raw)return -1;
   field_image=LockResource(LoadResource(instance,raw));field_image_size=SizeofResource(instance,raw);

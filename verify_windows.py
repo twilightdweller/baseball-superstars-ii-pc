@@ -17,12 +17,17 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / 'source'
 BUILD = ROOT / 'build'
+SUPPORTED_APK = '8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apk', type=Path, default=ROOT / 'baseball-superstars-ii.apk')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--verify-startup', action='store_true',
+                      help='Build just startup and roster loading from the APK. No gameplay cache required.')
+    mode.add_argument('--verify-cpu', action='store_true',
+                      help='Check native team loading and live CPU turns against ARM, without replacing the viewer.')
     mode.add_argument('--rebuild-game', action='store_true',
                       help='Rebuild the Windows game, field code and artwork using cached play data from the same APK.')
     mode.add_argument('--runner-games', action='store_true',
@@ -31,15 +36,19 @@ def main():
                         help='Build just ball physics and compare with the last extracted paths. Skips live ARM tests.')
     args = parser.parse_args()
     apk = args.apk.resolve()
-    BUILD.mkdir(exist_ok=True)
+    if not (args.runner_games or args.quick_flight):
+        if not apk.is_file() or hashlib.sha256(apk.read_bytes()).hexdigest()!=SUPPORTED_APK:
+            parser.error('This translation requires the APK with SHA-256 ' + SUPPORTED_APK)
+    output_dir = BUILD / 'startup' if args.verify_startup else BUILD
+    output_dir.mkdir(parents=True,exist_ok=True)
     results = []
     env = os.environ.copy()
-    env['BS2_TEST_LIB_DIR'] = str(BUILD)
+    env['BS2_TEST_LIB_DIR'] = str(output_dir)
 
     def run(label, command, cwd=SOURCE):
         result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
         output = result.stdout + result.stderr
-        (BUILD / (label + '.log')).write_text(output, encoding='utf-8')
+        (output_dir / (label + '.log')).write_text(output, encoding='utf-8')
         results.append({'check': label, 'exit_code': result.returncode})
         print(f'{label}: {"PASS" if result.returncode == 0 else "FAIL"}')
         print(output[-3000:].rstrip(), flush=True)
@@ -52,10 +61,10 @@ def main():
     if not found:
         raise SystemExit('Visual Studio C++ build tools were not found.')
     vcvars = Path(found) / 'Common7/Tools/VsDevCmd.bat'
-    common = ['cl', '/nologo', '/std:c11', '/O2', '/W4', '/WX', '/MT', '/Fo:' + str(BUILD) + '\\']
+    common = ['cl', '/nologo', '/std:c11', '/O2', '/W4', '/WX', '/MT', '/Fo:' + str(output_dir) + '\\']
 
     def compile_target(name, sources, dll=False, gui=False):
-        output = BUILD / (name + ('.dll' if dll else '.exe'))
+        output = output_dir / (name + ('.dll' if dll else '.exe'))
         # Remove a previous output so a failed build cannot run a stale binary.
         output.unlink(missing_ok=True)
         if dll:
@@ -78,7 +87,7 @@ def main():
                 f'111 RCDATA "{(BUILD / "home-runs.bin").as_posix()}"\n'
                 f'115 RCDATA "{(BUILD / "field-atlas.bin").as_posix()}"\n'
                 f'114 RCDATA "{(BUILD / "field-native.bin").as_posix()}"\n'
-                f'113 RCDATA "{(BUILD / "simulation.bin").as_posix()}"\n'
+                f'113 RCDATA "{(BUILD / "match.bin").as_posix()}"\n'
                 f'112 RCDATA "{(BUILD / "occupied-fly.bin").as_posix()}"\n', encoding='utf-16')
             resource = BUILD / 'batting-art.res'
             compile_resources = subprocess.list2cmdline(
@@ -88,7 +97,7 @@ def main():
             exports = sorted(set(symbol for file in sources if file.endswith('.c') for symbol in
                                  re.findall(r'\b(bs2_\w+)\s*\(', (SOURCE / file).read_text())))
             command += ['/link'] + ['/EXPORT:' + name for name in exports]
-        script = BUILD / ('compile-' + name + '.cmd')
+        script = output_dir / ('compile-' + name + '.cmd')
         script.write_text('@echo off\ncall "' + str(vcvars) + '" -arch=x64 -host_arch=x64\n'
                           'if errorlevel 1 exit /b 1\n' + compile_resources + subprocess.list2cmdline(command) + '\n')
         return run('build-' + name, ['cmd.exe', '/d', '/c', str(script)])
@@ -105,8 +114,9 @@ def main():
     viewer = ['src/' + name + '.c' for name in
               ['pitch_viewer', 'game', 'menu', 'pitch_path', 'pitch_curve', 'projection', 'pitch_scene', 'camera',
                'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
-    field_obj = BUILD / 'field_pages.obj'
-    viewer.extend(['src/live_field.c','src/field_raster.c',str(field_obj)])
+    field_obj = output_dir / 'field_pages.obj'
+    viewer.extend(['src/live_field.c','src/field_raster.c','src/simulation.c',
+                   'src/platform.c','src/roster.c',str(field_obj)])
     if args.runner_games:
         resources = BUILD / 'batting-art.res'
         if not resources.is_file() or not field_obj.is_file():
@@ -118,18 +128,33 @@ def main():
         return 0 if run('runner-games', [str(BUILD / 'test-runner-games.exe')]) else 1
 
     def build_field():
-        if not run('compile-field-source', [sys.executable, 'compile_field.py', str(apk), str(BUILD)]):
+        extra = ['--startup-only'] if args.verify_startup else []
+        if not run('compile-field-source', [sys.executable, 'compile_field.py', str(apk), str(output_dir), *extra]):
             return False
         command = ['cl', '/nologo', '/std:c11', '/c', '/Od', '/bigobj', '/MT',
-                   '/I' + str(BUILD), '/Fo' + str(field_obj), 'src/field_pages.c']
-        script = BUILD / 'build-field-pages.cmd'
+                   '/I' + str(output_dir), '/Fo' + str(field_obj), 'src/field_pages.c']
+        script = output_dir / 'build-field-pages.cmd'
         script.write_text('@echo off\ncall "' + str(vcvars) + '" -arch=x64 -host_arch=x64\n'
                           'if errorlevel 1 exit /b 1\n' + subprocess.list2cmdline(command) + '\n')
         return run('build-field-pages', ['cmd.exe', '/d', '/c', str(script)])
     def rebuild_field():
         return (build_field() and
                 run('extract-field-art', [sys.executable, 'field_scene.py', str(apk), str(BUILD)]) and
-                compile_target('bs2-live-field', ['src/live_field.c', 'src/field_raster.c', str(field_obj)], dll=True))
+                run('extract-match', [sys.executable, 'extract_simulation.py', str(apk), str(BUILD / 'match.bin'), '--match']) and
+                compile_target('bs2-live-field', [*viewer[1:], 'test_program.c'], dll=True))
+
+    def test_runtime(*tests):
+        inputs = [str(apk), str(output_dir / 'bs2-live-field.dll'), str(output_dir)]
+        return all(run(test, [sys.executable, test+'.py', *inputs]) for test in tests)
+
+    if args.verify_startup:
+        sources = ['src/live_field.c', 'src/platform.c', 'src/roster.c', str(field_obj), 'test_program.c']
+        ok = (build_field() and compile_target('bs2-live-field', sources, dll=True) and
+              test_runtime('test_program', 'test_rosters'))
+        return 0 if ok else 1
+
+    def test_cpu():
+        return test_runtime('test_program', 'test_rosters', 'test_simulation', 'test_game')
 
     def build_game():
         return (run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]) and
@@ -139,16 +164,17 @@ def main():
         return run('test-runner-controls', [sys.executable, 'test_at_bat_viewer.py',
                                             str(BUILD / 'BS2-Pitch-Motion.exe'), '--runner-controls'])
 
-    if args.rebuild_game:
-        cached = ('batted-flight', 'batting-launch', 'fly-outs', 'ground-outs', 'double-plays',
-                  'walks', 'home-runs', 'simulation', 'occupied-fly')
+    if args.rebuild_game or args.verify_cpu:
+        cached = (('batted-flight', 'simulation') if args.verify_cpu else
+                  ('batted-flight', 'batting-launch', 'fly-outs', 'ground-outs', 'double-plays',
+                   'walks', 'home-runs', 'occupied-fly'))
         hashes_file = BUILD / 'input-hashes.json'
         if not hashes_file.is_file() or not all((BUILD / (stem + '.bin')).is_file() for stem in cached):
             parser.error('Run the full build first to extract the play data.')
-        if hashlib.sha256(apk.read_bytes()).hexdigest() not in json.loads(hashes_file.read_text()).values():
+        if SUPPORTED_APK not in json.loads(hashes_file.read_text()).values():
             parser.error('The cached data belongs to a different APK. Run the full build.')
-        ok = (compile_target('bs2-graphics', ['src/graphics.c'], dll=True) and
-              rebuild_field() and build_game() and test_controls())
+        ok = (compile_target('bs2-graphics', ['src/graphics.c'], dll=True) and rebuild_field() and
+              (test_cpu() if args.verify_cpu else build_game() and test_controls()))
         return 0 if ok else 1
 
     libraries = {
@@ -158,7 +184,7 @@ def main():
         'camera': ['camera', 'projection'],
         'pitch-rules': ['pitch_rules'],
         'pitch-flow': ['pitch_flow'],
-        'taken-pitch': ['game', 'trajectory', 'ball_motion', 'walk', 'home_run', 'force_play', 'ground_out', 'fly_out', 'batted_flight', 'batting', 'taken_pitch', 'pitch_rules', 'pitch_flow', 'pitch_scene', 'projection', 'camera', 'pitch_path', 'pitch_curve'],
+        'taken-pitch': ['trajectory', 'ball_motion', 'walk', 'home_run', 'force_play', 'ground_out', 'fly_out', 'batted_flight', 'batting', 'taken_pitch', 'pitch_rules', 'pitch_flow', 'pitch_scene', 'projection', 'camera', 'pitch_path', 'pitch_curve'],
     }
     built_libraries = set()
     for name, sources in libraries.items():
@@ -184,7 +210,7 @@ def main():
         run('test-field-raster', [sys.executable, 'test_field_raster.py', str(apk),
                                   str(BUILD / 'bs2-live-field.dll'), str(BUILD)])
         run('test-live-field', [sys.executable,'test_live_field.py',str(apk),str(BUILD / 'bs2-live-field.dll'),str(BUILD),'--sweep'])
-    if live and simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and build_game():
+    if live and simulation and test_cpu() and occupied_fly and home_runs and walks and double_plays and ground and defense and build_game():
         test_controls()
         run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
             str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])
@@ -215,7 +241,6 @@ def main():
         'test_startup_sequence': [], 'test_graphics': [str(original), str(apk)],
         'test_batted_flight': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD / 'batted-flight.bin')],
         'test_ball_motion': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD / 'batted-flight.bin')],
-        'test_game': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_home_run': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_walk': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],
         'test_force_play': [str(apk), str(BUILD / 'bs2-taken-pitch.dll'), str(BUILD)],

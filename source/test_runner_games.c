@@ -14,15 +14,44 @@ static int runners_on_base(void){
     return !!at_bat.first_base_slot+!!at_bat.second_base_slot+!!at_bat.third_base_slot;
 }
 
+static int retry_cpu_turn(void){
+    reset_appearance();
+    replay();
+    phase=COMPLETE;
+    at_bat.play[6]=3;
+    at_bat.batter_reserved=at_bat.reserved_slot=1;
+    BS2AtBat batter=at_bat;
+    BS2Game previous=game;
+    size_t size=field_image_size;
+    field_image_size=0;
+    take_or_restart();
+    field_image_size=size;
+    if(!cpu_error || !ready || phase!=COMPLETE || game_break || game_final ||
+       memcmp(&at_bat,&batter,sizeof batter) || memcmp(&game,&previous,sizeof previous))return 1;
+    take_or_restart();
+    if(cpu_error || !game_break || at_bat.play[0x12f]!=2 || !game.home_pitches)return 1;
+    puts("A failed CPU turn preserved the third out and resumed on retry.");
+    return 0;
+}
+
 static int play_games(HWND window,int targets,int games){
-    unsigned commands=0,breaks=0,checked=0;
+    unsigned commands=0,breaks=0,checked=0,cpu_pitches=0;
     srand(1);
     for(int index=0;index<games;index++){
         reset_appearance();
         replay();
         for(int action=0;action<600 && !game_final;action++){
+            unsigned previous_home=at_bat.play[0x143];
             take_or_restart();
             if(game_break)++breaks;
+            if(game_break || game_final){
+                if(swing_seed!=game.cpu_seed || previous_home+game.home_runs!=at_bat.play[0x143] ||
+                   ((game_break || at_bat.play[9]) && !game.home_pitches)){
+                    fprintf(stderr,"CPU turn mismatch in game %d, action %d\n",index,action);
+                    return 1;
+                }
+                cpu_pitches+=game.home_pitches;
+            }
             if((game_break || game_final) && (runners_on_base() || (game_break && at_bat.play[6]))){
                 fprintf(stderr,"Uncleared inning in game %d, action %d\n",index,action);
                 return 1;
@@ -48,7 +77,7 @@ static int play_games(HWND window,int targets,int games){
                     ++commands;
                 }
             }
-            if(!ready || retry_available() || (phase!=AIM && phase!=FOUL && phase!=COMPLETE)){
+            if(!ready || cpu_error || retry_available() || (phase!=AIM && phase!=FOUL && phase!=COMPLETE)){
                 fprintf(stderr,"targets=%d game=%d action=%d inning=%u slot=%u seed=%u pattern=%d tick=%u %s\n",
                         targets,index,action,(unsigned)at_bat.play[0x12f],at_bat.batting_slot+1u,
                         swing_seed,contact_pattern,live_tick,pitch_result());
@@ -81,8 +110,8 @@ static int play_games(HWND window,int targets,int games){
             return 1;
         }
     }
-    printf("%d games, %u %s commands, %u inning changes and %u runner checks completed without retries.\n",
-           games,commands,targets?"base":"team",breaks,checked);
+    printf("%d games, %u %s commands, %u inning changes, %u CPU pitches and %u runner checks completed without retries.\n",
+           games,commands,targets?"base":"team",breaks,cpu_pitches,checked);
     fflush(stdout);
     return !commands || !breaks || !checked;
 }
@@ -99,7 +128,7 @@ int main(void){
     HWND window=CreateWindowExA(0,wc.lpszClassName,"",WS_OVERLAPPEDWINDOW,
                                 0,0,480,320,NULL,NULL,wc.hInstance,NULL);
     if(!window)return 1;
-    int failed=play_games(window,0,16) || play_games(window,1,9);
+    int failed=retry_cpu_turn() || play_games(window,0,16) || play_games(window,1,9);
     DestroyWindow(window);
     return failed;
 }

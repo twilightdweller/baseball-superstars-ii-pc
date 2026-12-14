@@ -2,9 +2,10 @@
 #include "batting.h"
 #include "fly_out.h"
 #include "pitch_rules.h"
+#include "simulation.h"
 #include <string.h>
 
-enum { PATTERNS = 12, INDEX = PATTERNS + 72*9, INNING = 0x12f, RUNS = 0x142 };
+enum { PATTERNS = 8, INNING = 0x12f, HOME = 0x143 };
 
 static uint32_t word(const uint8_t *p) {
     uint32_t n;
@@ -13,21 +14,8 @@ static uint32_t word(const uint8_t *p) {
 }
 
 int bs2_game_start(BS2Game *g, BS2AtBat *ab, const uint8_t *data, size_t size, uint32_t seed) {
-    if (!g || !ab || !data || size < INDEX+4 || memcmp(data, "SIM2", 4)) return -1;
-    unsigned variants = word(data+8);
-    if (variants<4 || variants>65535 ||
+    if (!g || !ab || !data || size != PATTERNS+72*9 || memcmp(data, "MAT1", 4) ||
         !(word(data+4) & 65535) || !(word(data+4) >> 16)) return -1;
-    size_t records=9*((size_t)variants+10*(variants/4));
-    size_t pos=INDEX+4+4*records;
-    if (pos>size) return -1;
-    if (word(data+INDEX) != pos) return -1;
-    for (size_t i=1; i<=records; ++i) {
-        size_t end = word(data+INDEX+4*i);
-        if (end <= pos || end > size || (end-pos)%3 || data[end-2]!=3) return -1;
-        for (; pos<end; pos+=3)
-            if (data[pos]>4 || data[pos+1]>3 || data[pos+2]>=9) return -1;
-    }
-    if (pos != size) return -1;
     *g = (BS2Game){.data=data, .size=size, .cpu_seed=seed};
     *ab = (BS2AtBat){0};
     ab->play[0x12d]=9;
@@ -195,36 +183,49 @@ int bs2_game_judged(BS2Game *g, BS2AtBat *ab) {
     return GAME_STRIKEOUT;
 }
 
-/* Choose a complete extracted half beginning at the CPU's actual lineup slot.
-   Apply its scoring events individually so a walk-off ends play immediately. */
-int bs2_game_next(BS2Game *g, BS2AtBat *ab) {
-    if (!g || !g->data || !ab || !ab->batter_reserved || ab->play[9] ||
-        ab->reserved_slot>=9 || g->home_slot>=9) return -1;
+/* Simulate in independent translated memory. Publish a turn only after a
+   third out or a winning play. Never consume a seed on a failed turn. */
+static int home_turn(BS2Game *g, BS2AtBat *ab, BS2LiveField *cpu) {
     uint8_t *p=ab->play;
-    if (p[6]<3) return bs2_begin_next_batter(ab);
-    ab->first_base_slot=ab->second_base_slot=ab->third_base_slot=0;
-    g->home_runs=0;
-    if (bs2_play_game_over(p)) return 2;
-    bs2_game_switch(p);
-    unsigned variants=word(g->data+8);
-    size_t block=0;
-    if (p[INNING]>9) {
-        unsigned extra=p[INNING]<19 ? p[INNING]-10u : 9u;
-        block=9*variants;
-        variants/=4;
-        block+=extra*9*variants;
-    }
-    size_t index=block+(size_t)g->home_slot*variants+bs2_random_below(&g->cpu_seed,variants);
-    const uint8_t *offsets=g->data+INDEX+4*index;
-    size_t end=word(offsets+4);
-    for (size_t i=word(offsets); i<end; i+=3) {
-        const uint8_t *event=g->data+i;
-        for (unsigned run=0; run<event[0]; ++run) bs2_game_score(p);
-        g->home_runs+=event[0];
-        p[6]=event[1];
-        g->home_slot=event[2];
+    unsigned start=p[HOME];
+    if (!bs2_game_switch(p) || bs2_cpu_begin(cpu,g->home_slot,p,g->cpu_seed)) return -1;
+    for (unsigned pitch=1; pitch<=512; ++pitch) {
+        BS2CpuPitch next;
+        int done=bs2_cpu_pitch(cpu,&next);
+        if (done<0) return -1;
+        g->cpu_seed=next.seed;
+        g->home_slot=next.slot;
+        g->home_pitches=pitch;
+        g->home_runs=next.play[HOME]-start;
+        p[6]=next.play[6];
+        memcpy(p+0x130,next.play+0x130,0x144-0x130);
+        memcpy(p+0x158,next.play+0x158,2);
         if (bs2_play_game_over(p)) return 2;
+        if (done) {
+            if (!bs2_game_switch(p) || bs2_begin_next_batter(ab)) return -1;
+            return 1;
+        }
     }
-    if (!bs2_game_switch(p) || bs2_begin_next_batter(ab)) return -1;
-    return 1;
+    return -1;
+}
+
+int bs2_game_next(BS2Game *g, BS2AtBat *ab, const void *image, size_t size) {
+    if (!g || !g->data || !ab || !ab->batter_reserved || ab->play[9] ||
+        ab->reserved_slot>=9 || g->home_slot>=9 || ab->play[6]>3) return -1;
+    if (ab->play[6]<3) return bs2_begin_next_batter(ab);
+    BS2Game turn=*g;
+    BS2AtBat batter=*ab;
+    batter.first_base_slot=batter.second_base_slot=batter.third_base_slot=0;
+    turn.home_pitches=turn.home_runs=0;
+    int result=2;
+    if (!bs2_play_game_over(batter.play)) {
+        BS2LiveField *cpu=bs2_field_open(image,size);
+        if (!cpu) return -1;
+        result=home_turn(&turn,&batter,cpu);
+        bs2_field_close(cpu);
+        if (result<0) return -1;
+    }
+    *g=turn;
+    *ab=batter;
+    return result;
 }

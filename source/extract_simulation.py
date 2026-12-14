@@ -1,4 +1,4 @@
-"""Build home half-innings with the APK's ordinary CSimulation pitch loop."""
+"""Build match inputs or reproduce the checkpoint 33 CPU reference recordings."""
 import struct
 import sys
 import zipfile
@@ -75,23 +75,30 @@ def half(arm, slot, seed, inning=1):
     raise RuntimeError(f'Unfinished half for slot {slot}, seed {seed}')
 
 
-def extract(archive):
-    arm = machine(archive)
+def match_inputs(archive, arm):
     speeds = []
     for slot in (0, 1):
         arm.cpu.mem_write(ATT_ENTRY+0x32, bytes([slot]))
         batter = arm.call(0xcc2d0, ATT_ENTRY)
         speeds.append(arm.call(0xd6a78, ATT_TEAM, 3, batter, 1, 90, 1))
+    table = archive.read('assets/data/pitchpattern_normal.arr')
+    if len(table) != 658 or table[:10] != bytes([9]+[1]*9):
+        raise ValueError('Unsupported pitch pattern array')
+    return struct.pack('<4sHH', b'MAT1', *speeds) + table[10:]
+
+
+def extract(archive):
+    # Keep the old recording format and selector unchanged for regression
+    # comparisons. Only the MAT1 table is linked into the Windows game.
+    arm = machine(archive)
+    inputs = match_inputs(archive, arm)
     records = [half(arm, slot, 1+slot*VARIANTS+i)
                for slot in range(9) for i in range(VARIANTS)]
     # Batting at 0xec64c adds five per extra inning when the factor exceeds
     # 50 and caps at 100. The adjustment has saturated by inning 19.
     records.extend(half(arm, slot, 1+inning*9*VARIANTS+slot*VARIANTS+i, inning)
                    for inning in range(10, 20) for slot in range(9) for i in range(VARIANTS//4))
-    table = archive.read('assets/data/pitchpattern_normal.arr')
-    if len(table) != 658 or table[:10] != bytes([9]+[1]*9):
-        raise ValueError('Unsupported pitch pattern array')
-    header = struct.pack('<4sHHI', b'SIM2', *speeds, VARIANTS) + table[10:]
+    header = b'SIM2' + inputs[4:8] + struct.pack('<I', VARIANTS) + inputs[8:]
     pos = len(header) + 4*(len(records)+1)
     offsets = [pos]
     for record in records:
@@ -100,7 +107,9 @@ def extract(archive):
 
 
 if __name__ == '__main__':
+    match_only = '--match' in sys.argv[3:]
     with zipfile.ZipFile(sys.argv[1]) as archive:
-        data = extract(archive)
+        data = match_inputs(archive, machine(archive)) if match_only else extract(archive)
     Path(sys.argv[2]).write_bytes(data)
-    print(f'{9*(VARIANTS+10*(VARIANTS//4))} home half-innings, {len(data)} bytes')
+    print(f'Match inputs, {len(data)} bytes' if match_only else
+          f'{9*(VARIANTS+10*(VARIANTS//4))} reference half-innings, {len(data)} bytes')

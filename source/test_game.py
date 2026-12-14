@@ -6,7 +6,8 @@ import zipfile
 from pathlib import Path
 
 from unicorn.arm_const import UC_ARM_REG_R6, UC_ARM_REG_PC
-from extract_simulation import ATT_ENTRY, GAME, PLAY, RUNNER_MGR, SEED, SIM, half, machine
+from extract_simulation import ATT_ENTRY, GAME, PLAY, RUNNER_MGR, SEED, SIM, machine
+from test_simulation import arm_pitch
 from extract_walk import bases, take_four
 from extract_batted_flight import DEFENSE
 
@@ -18,17 +19,19 @@ class AtBat(C.Structure):
 
 class Game(C.Structure):
     _fields_ = [('data', C.c_void_p), ('size', C.c_size_t), ('seed', C.c_uint32)] + [
-        (k, C.c_uint) for k in ('home_slot', 'runs', 'hits', 'hr', 'walks', 'k', 'pa')]
+        (k, C.c_uint) for k in ('home_slot', 'runs', 'hits', 'hr', 'walks', 'k', 'pa', 'pitches')]
 
 
 dll = C.CDLL(sys.argv[2])
-data = (Path(sys.argv[3])/'simulation.bin').read_bytes()
+data = (Path(sys.argv[3])/'match.bin').read_bytes()
+image = (Path(sys.argv[3])/'field-native.bin').read_bytes()
 U = C.c_uint32
 P = C.POINTER
 game, ab = Game(), AtBat()
 pair = [P(Game), P(AtBat)]
 dll.bs2_game_start.argtypes = pair+[C.c_void_p, C.c_size_t, U]
-dll.bs2_game_next.argtypes = dll.bs2_game_judged.argtypes = pair
+dll.bs2_game_next.argtypes = pair+[C.c_void_p, C.c_size_t]
+dll.bs2_game_judged.argtypes = pair
 dll.bs2_game_target.argtypes = pair+[P(U), P(C.c_int)]
 dll.bs2_game_contact.argtypes = pair+[C.c_int, P(U)]
 dll.bs2_game_score.argtypes = dll.bs2_game_switch.argtypes = [P(C.c_ubyte)]
@@ -168,6 +171,69 @@ def walks(z):
     print('All four walks with a gap matched live runner identities and score')
 
 
+def home_turns(z):
+    a = machine(z)
+    cpu = a.cpu
+    skipped = walkoffs = advanced = finals = 0
+    for inning, away, home in ((8, 1, 2), (9, 0, 1), (9, 3, 3), (10, 3, 2),
+                                (14, 3, 3), (19, 4, 3), (32, 4, 4)):
+        for slot in range(9):
+            seed = (inning*0x13579bdf+slot*0x98765431) & 0xffffffff
+            reset(seed)
+            game.home_slot = slot
+            ab.play[6] = 3
+            ab.play[0x12f] = inning
+            ab.play[0x142:0x144] = [away, home]
+            ab.play[0x130+2*(inning%9)] = 1 if away else 0
+            ab.reserved, ab.next_slot, ab.first, ab.third = 1, 1, 2, 3
+            cpu.mem_write(PLAY, bytes(ab.play))
+            cpu.mem_write(ATT_ENTRY+0x32, bytes([slot]))
+            a.put(SEED, seed)
+            pitches = 0
+            expected = 2
+            if a.call(0xd7f98, PLAY):
+                skipped += 1
+            else:
+                assert a.call(0xd8230, PLAY)==1
+                a.call(0xc84d4, RUNNER_MGR)
+                for pitches in range(1, 513):
+                    arm_pitch(a)
+                    three = cpu.mem_read(PLAY+6, 1)[0]==3
+                    if a.call(0xd7f98, PLAY):
+                        walkoffs += not three
+                        finals += three
+                        break
+                    if three:
+                        assert a.call(0xd8230, PLAY)==1
+                        expected = 1
+                        advanced += 1
+                        break
+                else:
+                    raise AssertionError('ARM turn did not finish')
+            where = (inning, away, home, slot, seed)
+            state = dll.bs2_game_next(game, ab, image, len(image))
+            p = bytes(cpu.mem_read(PLAY, 0x180))
+            for lo, hi in ((6, 7), (9, 11), (0x12d, 0x144), (0x158, 0x15a)):
+                assert bytes(ab.play[lo:hi])==p[lo:hi], (where, hex(lo), state)
+            assert (state, game.pitches, game.runs)==(expected, pitches, p[0x143]-home), where
+            assert (game.seed, game.home_slot)==(a.word(SEED), cpu.mem_read(ATT_ENTRY+0x32, 1)[0]), where
+            assert not (ab.first or ab.second or ab.third), where
+            if state==1:
+                assert ab.slot==1 and not ab.reserved, where
+    assert skipped and walkoffs and advanced and finals
+    print(f'ARM matched {advanced} new innings, {skipped} skipped halves, '
+          f'{walkoffs} walk-offs and {finals} third-out finals')
+
+    reset(42)
+    ab.reserved, ab.next_slot, ab.first, ab.play[6] = 1, 1, 4, 3
+    before = bytes(game), bytes(ab)
+    for bad in (image[:16], b'BAD!'+image[4:]):
+        assert dll.bs2_game_next(game, ab, bad, len(bad))<0
+        assert (bytes(game), bytes(ab))==before
+    assert dll.bs2_game_start(game, ab, data, len(data)-1, 42)<0
+    assert (bytes(game), bytes(ab))==before
+
+
 def innings(z):
     a = machine(z)
     for inning in (1, 8, 9, 10, 18):
@@ -195,12 +261,12 @@ def innings(z):
                 extras += 1
             if seed%2 and start<=9:
                 assert dll.bs2_game_contact(game, ab, 21, U(i))==7
-                assert dll.bs2_game_next(game, ab)==0
+                assert dll.bs2_game_next(game, ab, image, len(image))==0
             for out in range(3):
                 p[6], p[11] = out+1, 5
                 ab.reserved, ab.next_slot = 1, (ab.slot+1)%9
                 assert dll.bs2_game_judged(game, ab)==9
-                next_state = dll.bs2_game_next(game, ab)
+                next_state = dll.bs2_game_next(game, ab, image, len(image))
                 if out<2:
                     assert next_state==0
             if next_state==2:
@@ -220,4 +286,5 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     targets(archive)
     contacts(archive)
     walks(archive)
+    home_turns(archive)
     innings(archive)

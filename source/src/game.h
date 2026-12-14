@@ -2,13 +2,13 @@
 #define BS2_GAME_H
 #include "taken_pitch.h"
 
-/* A fixed matchup using the APK's simulation rules after human contact.
-   Keep presentation and extracted CPU data out of the original play layout. */
+/* Fixed matchup. The match table contains speeds and pitch patterns only. */
 typedef struct {
     const uint8_t *data;
     size_t size;
     uint32_t cpu_seed;
     unsigned home_slot, home_runs, hits, homers, walks, strikeouts, appearances;
+    unsigned home_pitches;
 } BS2Game;
 
 enum BS2Result {
@@ -23,5 +23,5 @@ int bs2_game_judged(BS2Game *game, BS2AtBat *ab);
 int bs2_game_switch(uint8_t *play);
 /* Advance past a finished appearance, including the CPU half if necessary.
    0 = next batter, 1 = inning break, 2 = final, negative = invalid state. */
-int bs2_game_next(BS2Game *game, BS2AtBat *ab);
+int bs2_game_next(BS2Game *game, BS2AtBat *ab, const void *image, size_t size);
 #endif
