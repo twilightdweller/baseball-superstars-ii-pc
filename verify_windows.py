@@ -141,7 +141,9 @@ def main():
     walks = run('extract-walk', [sys.executable, 'extract_walk.py', str(apk), str(BUILD / 'walks.bin')])
     live = flights and build_field() and run('extract-field-art', [
         sys.executable, 'field_scene.py', str(apk), str(BUILD)])
-    if live and compile_target('bs2-live-field',['src/live_field.c',str(field_obj)],dll=True):
+    if live and compile_target('bs2-live-field',['src/live_field.c','src/field_raster.c',str(field_obj)],dll=True):
+        run('test-field-raster', [sys.executable, 'test_field_raster.py', str(apk),
+                                  str(BUILD / 'bs2-live-field.dll'), str(BUILD)])
         run('test-live-field', [sys.executable,'test_live_field.py',str(apk),str(BUILD / 'bs2-live-field.dll'),str(BUILD),'--sweep'])
     if live and simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
         if compile_target('BS2-Pitch-Motion', viewer, gui=True):

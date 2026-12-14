@@ -57,12 +57,12 @@ static uint32_t quotient(uint32_t a,uint32_t b){
 }
 enum { SPRITES=0x690000, TILE_BASE=0x6a1000, TILE_DRAW=0x6b0000, ANIMATIONS=0x6c0000 };
 static void append_sprite(BS2LiveField *f,uint32_t x,uint32_t y,uint32_t depth,
-                          unsigned sheet,unsigned frame,unsigned op){
+                          unsigned sheet,unsigned frame,unsigned op,unsigned parameter){
     if(f->sprite_count>=512 || sheet>UINT16_MAX || frame>UINT16_MAX || op>UINT16_MAX){
         fault(&f->machine,f->machine.pc);return;
     }
     f->sprites[f->sprite_count++]=(BS2FieldSprite){(int32_t)x,(int32_t)y,(int32_t)depth,
-        (uint16_t)sheet,(uint16_t)frame,(uint16_t)op,0};
+        (uint16_t)sheet,(uint16_t)frame,(uint16_t)op,(uint16_t)parameter};
 }
 static int service(BS2LiveField *f){
     Machine *m=&f->machine;
@@ -74,9 +74,9 @@ static int service(BS2LiveField *f){
     case 0x17dc04:r[0]=SPRITES+b*256+128;break;
     case 0x192500:break;
     case TILE_DRAW:
-        append_sprite(f,b,n,0x80000000u,11,(a-TILE_BASE)/32,r[3]);break;
+        append_sprite(f,b,n,0x80000000u,11,(a-TILE_BASE)/32,r[3],W(r[13]));break;
     case 0xd3938: /* Direct PZX overlay in DrawDefenseGround. */
-        append_sprite(f,r[3],W(r[13]),0x80000000u,(a-SPRITES)/256,b,W(r[13]+4));break;
+        append_sprite(f,r[3],W(r[13]),0x80000000u,(a-SPRITES)/256,b,W(r[13]+4),W(r[13]+8));break;
     case 0xcfcdc:case 0xcfd10:{
         unsigned sheet=(W(r[13])-SPRITES)/256,frame=W(r[13]+4);
         if(sheet==101 && r[14]==0xaefb9 && r[4]<4){
@@ -88,7 +88,7 @@ static int service(BS2LiveField *f){
             uint32_t obj=W(ANIMATIONS+256+4*frame);
             frame=W(W(obj+16)+12*B(W(obj+8)));
         }
-        append_sprite(f,b,n,r[3],sheet,frame,W(r[13]+8));break;
+        append_sprite(f,b,n,r[3],sheet,frame,W(r[13]+8),W(r[13]+12));break;
     }
     case 0x172fbc: /* ARM vtable thunk adjusts the CBBEvt subobject. */
         r[0]-=96;m->pc=0x172fd0;return 1;

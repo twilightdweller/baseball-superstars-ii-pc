@@ -105,25 +105,40 @@ def blend_table(archive):
                 table.extend((value & 31, (value >> 5) & 63))
     return table
 
+def defender_palette(archive):
+    # DrawDefenders requests palette zero for the current fixed matchup.
+    data = archive.read('assets/defender.mpl')
+    offset = struct.unpack_from('<I',data,2)[0]
+    return data[offset+1:offset+1+2*data[offset]]
+
+
 def extract(archive, directory):
     from PIL import Image
     from extract_batting_art import SpriteSheet
     from extract_title import frames
     transparent = (0,0,0,0)
     entries = []
-    def add(sheet, frame, x, y, img):
-        entries.append((sheet,frame,x,y,img))
+    # CGxPZxEffectExFrame::msc_EffectExTable, indexed by PZX attribute minus 101.
+    operations = {102:1,103:2,110:11,112:13}
+    def add(sheet, frame, x, y, img, effect=0, parameter=0):
+        entries.append((sheet,frame,x,y,effect,parameter,img))
     for sheet,name in SHEETS.items():
         sprites = SpriteSheet(archive,name)
+        if sheet==7:
+            palette = defender_palette(archive)
+            sprites.source = [(i,w,h,palette,payload) for i,w,h,_,payload in sprites.source]
         for frame in range(len(sprites.offsets)-1):
             for index,x,y,attrs in sprites.parts(frame):
                 img = sprites.image(index)
                 if 3 in attrs: img = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
                 if 4 in attrs: img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-                if 102 in attrs:
-                    img = img.copy()
-                    img.putalpha(img.getchannel('A').point([0]+[attrs[102]]*255))
-                add(sheet,frame,x,y,img)
+                effects = [tag for tag in attrs if tag>=101]
+                if len(effects)>1:
+                    raise ValueError(f'Combined effects on {name} frame {frame}')
+                tag = effects[0] if effects else None
+                effect = operations[tag] if tag else 0
+                parameter = attrs[tag] if tag else 0
+                add(sheet,frame,x,y,img,effect,parameter)
     tiles=SpriteSheet.__new__(SpriteSheet)
     tiles.images={}
     tiles.source=list(frames(archive.read('assets/stadium/defense.pzx')))
@@ -131,14 +146,14 @@ def extract(archive, directory):
         img=tiles.image(i)
         add(11,i,0,0,img)
     records=[];x=y=row=0
-    for sheet,frame,dx,dy,img in entries:
+    for sheet,frame,dx,dy,effect,parameter,img in entries:
         if x+img.width>1024: x=0;y+=row;row=0
-        records.append((sheet,frame,dx,dy,x,y,img.width,img.height))
+        records.append((sheet,frame,dx,dy,x,y,img.width,img.height,effect,parameter))
         x+=img.width;row=max(row,img.height)
     atlas=Image.new('RGBA',(1024,y+row),transparent)
     for rec,entry in zip(records,entries): atlas.paste(entry[-1],(rec[4],rec[5]))
-    header=struct.pack('<4sIII',b'ART2',atlas.width,atlas.height,len(records))
-    index=b''.join(struct.pack('<HHhhHHHH',*r) for r in sorted(records,key=lambda r:r[:2]))
+    header=struct.pack('<4sIII',b'ART3',atlas.width,atlas.height,len(records))
+    index=b''.join(struct.pack('<HHhh6H',*r) for r in sorted(records,key=lambda r:r[:2]))
     (directory/'field-atlas.bin').write_bytes(header+blend_table(archive)+index+atlas.tobytes('raw','BGRA'))
     print(f'{len(records)} sprite parts and tiles in {atlas.width}x{atlas.height} atlas')
 

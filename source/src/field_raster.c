@@ -4,14 +4,14 @@
 typedef struct {
     uint16_t sheet,frame;
     int16_t dx,dy;
-    uint16_t x,y,w,h;
+    uint16_t x,y,w,h,effect,parameter;
 } Region;
-_Static_assert(sizeof(Region)==16,"Field atlas record width");
+_Static_assert(sizeof(Region)==20,"Field atlas record width");
 
 int bs2_field_art_open(BS2FieldArt *art,const void *data,size_t size){
     const uint8_t *p=data;
     uint32_t n[3];
-    if(!art || !p || size<4112 || memcmp(p,"ART2",4))return -1;
+    if(!art || !p || size<4112 || memcmp(p,"ART3",4))return -1;
     memcpy(n,p+4,sizeof n);
     if(!n[0] || !n[1] || n[2]>(size-4112)/sizeof(Region))return -1;
     size_t pos=4112+(size_t)n[2]*sizeof(Region);
@@ -24,12 +24,24 @@ int bs2_field_art_open(BS2FieldArt *art,const void *data,size_t size){
     *art=(BS2FieldArt){p+4112,p+16,(const uint32_t *)(p+pos),n[0],n[2]};
     return 0;
 }
-static uint32_t blend_pixel(const uint8_t *table,uint32_t src,uint32_t dst){
-    const uint8_t *fg=table+256*(src>>24),*bg=fg+128;
-    unsigned red=fg[2*((src>>19)&31)]+bg[2*((dst>>19)&31)];
-    unsigned green=fg[2*((src>>10)&63)+1]+bg[2*((dst>>10)&63)+1];
-    unsigned blue=fg[2*((src>>3)&31)]+bg[2*((dst>>3)&31)];
+static uint32_t rgb(unsigned red,unsigned green,unsigned blue){
     return 0xff000000u | ((red*255/31)<<16) | ((green*255/63)<<8) | (blue*255/31);
+}
+static uint32_t composite(const uint8_t *table,unsigned op,unsigned value,uint32_t src,uint32_t dst){
+    unsigned r=(src>>19)&31,g=(src>>10)&63,b=(src>>3)&31;
+    unsigned dr=(dst>>19)&31,dg=(dst>>10)&63,db=(dst>>3)&31;
+    if(op==1 && value<16){
+        const uint8_t *fg=table+256*value,*bg=fg+128;
+        return rgb(fg[2*r]+bg[2*dr],fg[2*g+1]+bg[2*dg+1],fg[2*b]+bg[2*db]);
+    }
+    if(op==11)return rgb(value>>11,(value>>5)&63,value&31);
+    if(op==13){
+        r+=value>>11;g+=(value>>5)&63;b+=value&31;
+    }else if(op==2){
+        unsigned scale=value==255?256:value;
+        r=dr+(r*scale>>8);g=dg+(g*scale>>8);b=db+(b*scale>>8);
+    }else return src;
+    return rgb(r>31?31:r,g>63?63:g,b>31?31:b);
 }
 static void sprite(const BS2FieldArt *art,const BS2FieldSprite *op,uint32_t *screen){
     unsigned lo=0,hi=art->count;
@@ -46,7 +58,9 @@ static void sprite(const BS2FieldArt *art,const BS2FieldSprite *op,uint32_t *scr
         Region r;
         memcpy(&r,art->index+lo*sizeof r,sizeof r);
         if(r.sheet!=op->sheet || r.frame!=op->frame)break;
-        int mirror=op->op==17;
+        unsigned effect=op->op?op->op:r.effect;
+        unsigned parameter=op->op?op->parameter:r.parameter;
+        int mirror=effect==17;
         int x=op->x+(mirror && op->sheet!=11?-r.dx-(int)r.w:r.dx),y=op->y+r.dy;
         int x0=x<0?-x:0,y0=y<0?-y:0;
         int x1=r.w<480-x?r.w:480-x,y1=r.h<320-y?r.h:320-y;
@@ -56,9 +70,7 @@ static void sprite(const BS2FieldArt *art,const BS2FieldSprite *op,uint32_t *scr
                 uint32_t pixel=src[mirror?(int)r.w-1-col:col];
                 if(!(pixel>>24))continue;
                 uint32_t *dst=screen+(y+row)*480+x+col;
-                if(op->op==11)pixel=0xff000000u;
-                else if((pixel>>24)<16)pixel=blend_pixel(art->blend,pixel,*dst);
-                *dst=pixel;
+                *dst=effect?composite(art->blend,effect,parameter,pixel,*dst):pixel;
             }
         }
     }

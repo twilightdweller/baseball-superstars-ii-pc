@@ -21,17 +21,19 @@ def capture_scene(arm, archive):
     setup_scene(arm,archive)
     arm.put(0x1ed2f8,0x615000)
     ops=bytearray()
-    def append(x,y,depth,sheet,frame,operation):
-        ops.extend(struct.pack('<III4H',x,y,depth,sheet,frame,operation,0))
+    def append(x,y,depth,sheet,frame,operation,parameter):
+        ops.extend(struct.pack('<III4H',x,y,depth,sheet,frame,operation,parameter & 65535))
     def graphics(cpu,pc,*args):
         a,b,c,d=(cpu.reg_read(r) for r in arm.regs)
         sp=cpu.reg_read(UC_ARM_REG_SP)
         if pc==0x17daa0 or pc==0x17dc04:
             cpu.reg_write(arm.regs[0],SPRITES+256*b+(128 if pc==0x17dc04 else 0))
+        elif pc==0x192500 and a==SPRITES+7*256+128:
+            assert b==0, ('Unexpected uniform palette',b)
         elif pc==TILE_DRAW:
-            append(b,c,0x80000000,11,(a-TILES-0x1000)//32,d)
+            append(b,c,0x80000000,11,(a-TILES-0x1000)//32,d,arm.word(sp))
         elif pc==0xd3938:
-            append(d,arm.word(sp),0x80000000,(a-SPRITES)//256,b,arm.word(sp+4))
+            append(d,arm.word(sp),0x80000000,(a-SPRITES)//256,b,arm.word(sp+4),arm.word(sp+8))
         elif pc in (0xcfcdc,0xcfd10):
             sheet=(arm.word(sp)-SPRITES)//256
             frame=arm.word(sp+4)
@@ -42,7 +44,7 @@ def capture_scene(arm, archive):
             if sheet==101 and cpu.reg_read(UC_ARM_REG_LR)==0xaefb9:
                 runner=arm.word(RUNNERS+4*cpu.reg_read(UC_ARM_REG_R4))
                 if arm.word(runner+0x9c)==0: sheet=102
-            append(b,c,d,sheet,frame,arm.word(sp+8))
+            append(b,c,d,sheet,frame,arm.word(sp+8),arm.word(sp+12))
         cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
     for pc in (0x17daa0,0x17dc04,TILE_DRAW,0xd3938,0xcfcdc,0xcfd10,0x192500,0x17dba4,0x16b924):
         arm.hook(pc,graphics)
@@ -164,7 +166,7 @@ def main(apk, library, directory):
     if '--sweep' in sys.argv:
         sweep(dll,image,flight)
     cases=[[(4,0,0,0),(-1,0,1,0),(15,0,2,0)],[(1,0,1,2)],
-           [(0,81,8,0)],[(21,0,0,0)],[(9,0,0,0)],[(22,15,1,0)]]
+           [(0,81,8,0)],[(21,0,0,0)],[(9,0,0,0)],[(22,15,1,0)],[(18,0,0,0)],[(16,0,7,0)]]
     ticks=commands=0
     with zipfile.ZipFile(apk) as archive:
         for plays in cases:

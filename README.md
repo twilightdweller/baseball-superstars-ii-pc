@@ -90,7 +90,7 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Milestones
 
-**Checkpoint 29 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
+**Checkpoint 30 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
 
 | Milestone | Share of full port | Estimated complete | What works and what is next |
 | --- | ---: | ---: | --- |
@@ -103,7 +103,7 @@ To see the two-out decision with the same seed, start a fresh process and take t
 | Original game modes, saves and progression | 28% | 0% | The currency encoding and optional grant have isolated tests. Playable modes, team progression and save/load integration remain. |
 | Audio, input, presentation and release testing | 12% | 10% | Mouse-only batting, keyboard controls, an inning line score and a final screen work. Audio, original touch menus and release testing remain. |
 
-The next visual check is to compare the final stadium pixels with the Android renderer, including team palette changes, ball trails, catch effects and celebration timing.
+The field renderer uses the fixed matchup's defender palette, blended shadows and color effects. Across three plays, 264 complete field frames matched a reference using the APK's RGB565 drawing routines. Both renderers used the same scene commands. Ball trails, particles, celebrations and the transition from the batter's view still need comparison with Android. See [checkpoint 30](source/CHECKPOINT-30.md).
 
 ## Implementation and verification
 
