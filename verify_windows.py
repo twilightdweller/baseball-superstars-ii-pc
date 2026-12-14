@@ -22,7 +22,12 @@ BUILD = ROOT / 'build'
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apk', type=Path, default=ROOT / 'baseball-superstars-ii.apk')
-    parser.add_argument('--quick-flight', action='store_true',
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--rebuild-game', action='store_true',
+                      help='Rebuild the Windows game, field code and artwork using cached play data from the same APK.')
+    mode.add_argument('--runner-games', action='store_true',
+                      help='Run 25 accelerated games using the last built field routines and viewer resources.')
+    mode.add_argument('--quick-flight', action='store_true',
                         help='Build just ball physics and compare with the last extracted paths. Skips live ARM tests.')
     args = parser.parse_args()
     apk = args.apk.resolve()
@@ -102,6 +107,16 @@ def main():
                'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
     field_obj = BUILD / 'field_pages.obj'
     viewer.extend(['src/live_field.c','src/field_raster.c',str(field_obj)])
+    if args.runner_games:
+        resources = BUILD / 'batting-art.res'
+        if not resources.is_file() or not field_obj.is_file():
+            parser.error('Run a full build first to generate the viewer resources and field routines.')
+        test_sources = ['test_runner_games.c', *viewer[1:], str(resources),
+                        'user32.lib', 'gdi32.lib', 'msimg32.lib']
+        if not compile_target('test-runner-games', test_sources):
+            return 1
+        return 0 if run('runner-games', [str(BUILD / 'test-runner-games.exe')]) else 1
+
     def build_field():
         if not run('compile-field-source', [sys.executable, 'compile_field.py', str(apk), str(BUILD)]):
             return False
@@ -111,6 +126,31 @@ def main():
         script.write_text('@echo off\ncall "' + str(vcvars) + '" -arch=x64 -host_arch=x64\n'
                           'if errorlevel 1 exit /b 1\n' + subprocess.list2cmdline(command) + '\n')
         return run('build-field-pages', ['cmd.exe', '/d', '/c', str(script)])
+    def rebuild_field():
+        return (build_field() and
+                run('extract-field-art', [sys.executable, 'field_scene.py', str(apk), str(BUILD)]) and
+                compile_target('bs2-live-field', ['src/live_field.c', 'src/field_raster.c', str(field_obj)], dll=True))
+
+    def build_game():
+        return (run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]) and
+                compile_target('BS2-Pitch-Motion', viewer, gui=True))
+
+    def test_controls():
+        return run('test-runner-controls', [sys.executable, 'test_at_bat_viewer.py',
+                                            str(BUILD / 'BS2-Pitch-Motion.exe'), '--runner-controls'])
+
+    if args.rebuild_game:
+        cached = ('batted-flight', 'batting-launch', 'fly-outs', 'ground-outs', 'double-plays',
+                  'walks', 'home-runs', 'simulation', 'occupied-fly')
+        hashes_file = BUILD / 'input-hashes.json'
+        if not hashes_file.is_file() or not all((BUILD / (stem + '.bin')).is_file() for stem in cached):
+            parser.error('Run the full build first to extract the play data.')
+        if hashlib.sha256(apk.read_bytes()).hexdigest() not in json.loads(hashes_file.read_text()).values():
+            parser.error('The cached data belongs to a different APK. Run the full build.')
+        ok = (compile_target('bs2-graphics', ['src/graphics.c'], dll=True) and
+              rebuild_field() and build_game() and test_controls())
+        return 0 if ok else 1
+
     libraries = {
         'currency': ['currency'], 'state': ['state'], 'title-flow': ['title_flow'],
         'graphics': ['graphics'], 'pitch-curve': ['pitch_curve'], 'projection': ['projection'],
@@ -139,19 +179,16 @@ def main():
     home_runs = flights and run('extract-home-run', [sys.executable, 'extract_home_run.py', str(apk),
         str(BUILD / 'batted-flight.bin'), str(BUILD / 'home-runs.bin')])
     walks = run('extract-walk', [sys.executable, 'extract_walk.py', str(apk), str(BUILD / 'walks.bin')])
-    live = flights and build_field() and run('extract-field-art', [
-        sys.executable, 'field_scene.py', str(apk), str(BUILD)])
-    if live and compile_target('bs2-live-field',['src/live_field.c','src/field_raster.c',str(field_obj)],dll=True):
+    live = flights and 'graphics' in built_libraries and rebuild_field()
+    if live:
         run('test-field-raster', [sys.executable, 'test_field_raster.py', str(apk),
                                   str(BUILD / 'bs2-live-field.dll'), str(BUILD)])
         run('test-live-field', [sys.executable,'test_live_field.py',str(apk),str(BUILD / 'bs2-live-field.dll'),str(BUILD),'--sweep'])
-    if live and simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
-        if compile_target('BS2-Pitch-Motion', viewer, gui=True):
-            run('test-runner-controls', [sys.executable,'test_at_bat_viewer.py',
-                str(BUILD / 'BS2-Pitch-Motion.exe'), '--runner-controls'])
-            run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
-                str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])
-            run('test-at-bat-viewer', [sys.executable, 'test_at_bat_viewer.py', str(BUILD / 'BS2-Pitch-Motion.exe')])
+    if live and simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and build_game():
+        test_controls()
+        run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
+            str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])
+        run('test-at-bat-viewer', [sys.executable, 'test_at_bat_viewer.py', str(BUILD / 'BS2-Pitch-Motion.exe')])
     if compile_target('test-menu', ['test_menu.c', 'src/menu.c']):
         run('test-menu', [str(BUILD / 'test-menu.exe')])
 

@@ -155,6 +155,16 @@ if '--runner-controls' in sys.argv[2:]:
         for code,x in ((ord('A'),16),(0x27,328),(ord('S'),172)):
             ui.SendMessageW(hwnd,0x100,code,0)
             assert selected()==[x],(title(),code)
+        bases=[(455,35),(427,21),(399,35),(427,49)]
+        for i,(x,y) in enumerate(bases):
+            click(x,y)
+            assert capture(hwnd).convert('RGB').getpixel((x-10,y-10))==(255,208,104), (title(),i)
+        for keycode,i in (('2',1),('3',2),('1',0),('H',3),('1',0),('4',3)):
+            ui.SendMessageW(hwnd,0x100,ord(keycode),0)
+            x,y=bases[i]
+            assert capture(hwnd).convert('RGB').getpixel((x-10,y-10))==(255,208,104), (title(),keycode)
+        click(172,300)
+        assert selected()==[172],title()
         wait_for(lambda: ' | Complete' in title(), 'runner control play')
         print('Mouse and keyboard runner controls passed.',title())
     finally:

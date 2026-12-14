@@ -42,7 +42,6 @@ static BS2FieldArt field_art;
 static const uint8_t *field_image;
 static size_t field_image_size;
 static unsigned live_tick, outs_before;
-static int runner_control;
 static char field_error[160];
 static struct {
  BS2LiveField *field;
@@ -152,8 +151,7 @@ static int retry_available(void){
 static int prepare_field(void){
  bs2_field_close(before_pitch.field);
  before_pitch.field=bs2_field_copy(live_field);
- runner_control=BS2_RUN_AUTO;
- return bs2_field_runner_control(live_field,runner_control);
+ return bs2_field_runner_control(live_field,BS2_RUN_AUTO);
 }
 static void take_or_restart(void) {
  if(retry_available()){
@@ -507,30 +505,43 @@ static void label(int x,int y,const char *s,COLORREF color){
 }
 /* The practice controls share the menu's 480x320 coordinates. A swing is
    timed on press. Other clicks commit on release over the same control. */
-enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT, MATCH, RUN_BACK, RUN_AUTO, RUN_FORWARD };
+enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT, MATCH, RUN_BACK, RUN_AUTO, RUN_FORWARD,
+             RUN_FIRST, RUN_SECOND, RUN_THIRD, RUN_HOME };
 static const RECT buttons[]={{310,46,352,76},{356,46,422,76},{426,46,468,76},{374,8,468,38},{374,84,468,114}};
 static enum Click pressed;
-static const RECT runner_buttons[]={{12,284,156,316},{168,284,312,316},{324,284,468,316}};
+/* The button and click order matches BS2RunnerControl, starting at Return. */
+static const RECT runner_buttons[]={
+ {12,284,156,316},{168,284,312,316},{324,284,468,316},
+ {442,22,468,48},{414,8,440,34},{386,22,412,48},{414,36,440,62}
+};
 
 static int can_run(void){
  return game_mode && ready && !retry_available() && (phase==BATTED || phase==FIELDING);
 }
 static void send_runner_control(HWND window,int control){
  if(!can_run())return;
- runner_control=control;
  if(bs2_field_runner_control(live_field,control))field_failure("runner input");
  update_title(window);
  InvalidateRect(window,NULL,FALSE);
 }
 static void draw_runner_controls(void){
- const char *names[]={"Return  [A]","Auto  [S]","Advance  [D]"};
- for(int i=0;i<3;++i){
+ const char *names[]={"Return all  [A]","Auto  [S]","Advance all  [D]","1","2","3","H"};
+ uint8_t occupied[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot,0};
+ const COLORREF amber=RGB(255,208,104),dark=RGB(18,25,33);
+ SetBkMode(canvas,TRANSPARENT);
+ for(int i=0;i<=RUN_HOME-RUN_BACK;++i){
   RECT r=runner_buttons[i];
-  int active=runner_control==i-1;
-  SetDCBrushColor(canvas,active?RGB(255,208,104):RGB(18,25,33));
+  int control=i+BS2_RUN_RETURN;
+  int active=bs2_field_runner_mode(live_field)==control;
+  int base=control-BS2_RUN_FIRST;
+  SetDCBrushColor(canvas,active?amber:base>=0?RGB(45,68,88):dark);
   FillRect(canvas,&r,(HBRUSH)GetStockObject(DC_BRUSH));
-  SetBkMode(canvas,TRANSPARENT);
-  SetTextColor(canvas,active?RGB(18,25,33):RGB(245,249,252));
+  if(base>=0 && occupied[base]){
+   SetDCBrushColor(canvas,active?dark:amber);
+   RECT bar={r.left+3,r.bottom-4,r.right-3,r.bottom-2};
+   FillRect(canvas,&bar,(HBRUSH)GetStockObject(DC_BRUSH));
+  }
+  SetTextColor(canvas,active?dark:RGB(245,249,252));
   DrawTextA(canvas,names[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
  }
  SetBkMode(canvas,OPAQUE);
@@ -564,7 +575,7 @@ static enum Click click_target(HWND window,POINT point){
  int x,y;
  if(!menu_screen_point(client.right,client.bottom,point.x,point.y,&x,&y))return NONE;
  if(can_run()){
-  for(int i=0;i<3;++i)
+  for(int i=0;i<=RUN_HOME-RUN_BACK;++i)
    if(PtInRect(&runner_buttons[i],(POINT){x,y}))return (enum Click)(RUN_BACK+i);
  }
  if(!taking || can_aim()){
@@ -633,8 +644,13 @@ static void game_panel(void) {
  RECT panel={8,6,472,65};
  int summary=game_break || game_final;
  if(summary)panel=(RECT){35,39,445,281};
+ else if(can_run())panel.bottom=45;
  SetDCBrushColor(canvas,RGB(18,25,33));
  FillRect(canvas,&panel,(HBRUSH)GetStockObject(DC_BRUSH));
+ if(can_run()){
+  RECT diamond={382,45,472,65};
+  FillRect(canvas,&diamond,(HBRUSH)GetStockObject(DC_BRUSH));
+ }
  if(summary){
   unsigned last=p[0x12f]-(game_final?0u:1u);
   if(game_final)snprintf(text,sizeof(text),"FINAL    /    %s",p[0x142]>p[0x143]?"YOU WIN":"CPU WINS");
@@ -680,6 +696,7 @@ static void game_panel(void) {
  snprintf(text,sizeof(text),"#%u   %s      %s",(unsigned)at_bat.batting_slot+1,
           preset==1?"Ara":"Medica",pitch_result());
  label(16,26,text,accent);
+ if(can_run())return; /* The clickable diamond replaces the passive one. */
  uint8_t slots[]={at_bat.first_base_slot,at_bat.second_base_slot,at_bat.third_base_slot};
  for(int i=0;i<3;++i){
   int x=429+18*(1-i), y=i==1?19:37;
@@ -938,6 +955,10 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   }
   if(w=='A')w=VK_LEFT;
   if(w=='D')w=VK_RIGHT;
+  if(can_run() && ((w>='1' && w<='4') || w=='H')){
+   send_runner_control(window,w=='H'?BS2_RUN_HOME:BS2_RUN_FIRST+(int)w-'1');
+   return 0;
+  }
   if(can_run() && (w==VK_LEFT || w==VK_RIGHT || w=='S' || w==VK_DOWN)){
    send_runner_control(window,w==VK_LEFT?BS2_RUN_RETURN:w==VK_RIGHT?BS2_RUN_ADVANCE:BS2_RUN_AUTO);
    return 0;

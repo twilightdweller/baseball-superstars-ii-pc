@@ -4,6 +4,7 @@
 
 /* Locals and relocated globals in the single supported Android build. */
 enum { PLAY=0x490000, DEFENSE=0x4a0000, GAME=0x440000, ENV=0x1f9d44,
+       DEFENSE_STATIC=0x1f9d4c,
        ATT_ENTRY=0x512000, DEF_ENTRY=0x512400, RM=0x580000, RUNNERS=0x570000,
        SEED=0x2fd35c, PITCH=0x610000, MAP=0x5c0000 };
 struct BS2LiveField {
@@ -13,7 +14,7 @@ struct BS2LiveField {
     BS2TrailLine lines[20];
     unsigned line_count,alpha;
     uint8_t id[4];
-    int runner_key;
+    int runner_key,runner_mode;
 };
 static uint32_t little(const uint8_t *p){uint32_t v;memcpy(&v,p,4);return v;}
 static int object_index(uint32_t p){
@@ -70,7 +71,8 @@ static uint32_t quotient(uint32_t a,uint32_t b){
     if(!b)return 0;
     return (uint32_t)((int64_t)(int32_t)a/(int32_t)b);
 }
-enum { SPRITES=0x690000, TILE_BASE=0x6a1000, TILE_DRAW=0x6b0000, ANIMATIONS=0x6c0000 };
+enum { SPRITES=0x690000, TILE_BASE=0x6a1000, TILE_DRAW=0x6b0000,
+       ALERT_DRAW=0x6b0100, ANIMATIONS=0x6c0000, ALERT_FRAMES=0x6c9000 };
 static void append_sprite(BS2LiveField *f,uint32_t x,uint32_t y,uint32_t depth,
                           unsigned sheet,unsigned frame,unsigned op,unsigned parameter){
     if(f->sprite_count>=512 || sheet>UINT16_MAX || frame>UINT16_MAX || op>UINT16_MAX){
@@ -97,6 +99,8 @@ static int service(BS2LiveField *f){
         f->lines[f->line_count++]=(BS2TrailLine){(int32_t)b,(int32_t)n,(int32_t)r[3],
             (int32_t)W(r[13]),(uint16_t)W(r[13]+4),(uint16_t)f->alpha};
         break;
+    case ALERT_DRAW: /* Draw calls this after flushing the sorted sprites. */
+        append_sprite(f,b,n,INT32_MAX,6,(a-ALERT_FRAMES)/32,r[3],W(r[13]));break;
     case TILE_DRAW:
         append_sprite(f,b,n,0x80000000u,11,(a-TILE_BASE)/32,r[3],W(r[13]));break;
     case 0xd3938: /* Direct PZX overlay in DrawDefenseGround. */
@@ -271,15 +275,65 @@ int bs2_field_begin_game(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned *orde
     *order=(*order+1)%f->machine.counts[pattern];
     return 0;
 }
+/* Use the four AI records from PreUpdate (0x9ca72). A runner returning
+   on a dropped catch is in state 2 (IsAbleUserControl, 0x98b30). During
+   a force play, two active runners can briefly report the same base.
+   Wait for the defense to resolve that overlap before sending a new key. */
+static int defer_runner_input(Machine *m){
+    uint32_t ai=W(DEFENSE_STATIC)+0x1608,occupied=0;
+    for(unsigned i=0;i<4;i++,ai+=0x6c){
+        if(!B(ai+9))continue;
+        if(B(PLAY+0x1b) && W(ai+0x28)==2)return 1;
+        uint32_t base=W(W(ai+4)+0x8c);
+        if(base<1 || base>3)continue;
+        if(occupied & (1u<<base))return 1;
+        occupied|=1u<<base;
+    }
+    return 0;
+}
+/* OnRunnerAI requests another decision at a base via SetPause(1)
+   (0x9b57e, 0xcf054). An old direction cannot release that pause. */
+static void resume_runners(BS2LiveField *f){
+    Machine *m=&f->machine;
+    uint32_t ai=W(DEFENSE_STATIC)+0x1608;
+    for(unsigned i=0;i<4;i++,ai+=0x6c){
+        if(!B(ai+9) || W(ai+0x28)!=0)continue;
+        uint32_t runner=W(ai+4),base=W(runner+0x8c);
+        if(!B(runner+0x50) || base<1 || base>3)continue;
+        /* A manual advance latched at 0x9cb2c survives switching to Auto.
+           Confirm that same destination once with its individual key. */
+        if(f->runner_mode==BS2_RUN_ADVANCE && B(ai+0x39) && W(runner+0x7c)==base+1)
+            bs2_field_runner_control(f,BS2_RUN_FIRST+(int)base);
+        else
+            bs2_field_runner_control(f,BS2_RUN_AUTO);
+        return;
+    }
+}
 /* CBBGGameRun::IsUserAttack, 0x163d98. The batting side is always
    team zero here. Only the field scene uses these controllers. */
 int bs2_field_runner_control(BS2LiveField *f,int control){
-    if(!f || control<BS2_RUN_RETURN || control>BS2_RUN_ADVANCE)return -1;
+    /* OnRunnerAI (0x9b62e) maps the original keypad keys to target bases.
+       PreUpdate (0x9ca44) handles the two team-wide commands separately. */
+    static const int keys[]={-16,0,0x30,'6','2','4','8'};
+    if(!f || control<BS2_RUN_RETURN || control>BS2_RUN_HOME)return -1;
     Machine *m=&f->machine;
-    SW(W(GAME+0x290)+0x10,control==BS2_RUN_AUTO);
-    /* Runner PreUpdate (0x9ca44) consumes a single key each update. */
-    f->runner_key=control==BS2_RUN_ADVANCE?0x30:control==BS2_RUN_RETURN?-16:0;
+    f->runner_mode=control;
+    if(control==BS2_RUN_AUTO)SW(W(GAME+0x290)+0x10,1);
+    f->runner_key=keys[control-BS2_RUN_RETURN];
     return m->failed?-1:0;
+}
+int bs2_field_runner_mode(const BS2LiveField *f){
+    return f->runner_mode;
+}
+/* A base lookup hides overlapping runners. Expose the manager's own
+   ordered records so comparisons can detect a lost runner on any tick. */
+int bs2_field_runner_positions(BS2LiveField *f,uint32_t bases[4]){
+    if(!f || !bases)return -1;
+    Machine *m=&f->machine;
+    uint32_t count=W(RM+12);
+    if(count>4)return -1;
+    for(uint32_t i=0;i<count;i++)bases[i]=W(W(RUNNERS+4*i)+0x8c);
+    return m->failed?-1:(int)count;
 }
 uint32_t bs2_field_seed(BS2LiveField *f){
     Machine *m=&f->machine;
@@ -306,11 +360,19 @@ int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab){
     if(!f || !ab || f->finished)return -1;
     Machine *m=&f->machine;
     ++f->tick;
-    if(f->runner_key)call(f,0xab170,DEFENSE,(uint32_t)f->runner_key,0);
+    /* Defer only the Windows key. The original AI still makes every move. */
+    int send=f->runner_key && !defer_runner_input(m);
+    if(f->runner_key)SW(W(GAME+0x290)+0x10,!send);
+    if(send)call(f,0xab170,DEFENSE,(uint32_t)f->runner_key,0);
     uint32_t ended=call(f,0xad5b4,DEFENSE,0,0);
-    if(f->runner_key){
+    if(send){
         call(f,0xab174,DEFENSE,(uint32_t)f->runner_key,0);
         f->runner_key=0;
+    }
+    if(!m->failed && !ended && f->runner_mode!=BS2_RUN_AUTO && !f->runner_key){
+        /* JudgeProcess marks a dropped catch at 0xabcae. */
+        if(!ab->play[0x1b] && B(PLAY+0x1b))bs2_field_runner_control(f,BS2_RUN_AUTO);
+        else resume_runners(f);
     }
     if(!m->failed){
         if(B(PLAY+0x142)!=ab->play[0x142])SB(GAME+0x1241,1);
@@ -329,6 +391,7 @@ int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab){
     call(f,0xaf430,MAP,0,0);
     call(f,0xaf104,MAP,0,0);
     call(f,0xaf20c,MAP,0,0);
+    call(f,0xaf71c,MAP,0,0);
     clip_lines(f);
     if(m->failed)return -1;
     uint8_t slots[3];

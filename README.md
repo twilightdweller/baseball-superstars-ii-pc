@@ -24,9 +24,11 @@ For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\
 | --- | --- | --- |
 | Pitch or continue | Click the field | Space |
 | Swing during delivery | Left button down | X |
-| Tell runners to return | Press **Return** | A or Left |
+| Tell runners to return | Press **Return all** | A or Left |
 | Restore automatic running | Press **Auto** | S or Down |
-| Tell runners to advance | Press **Advance** | D or Right |
+| Tell runners to advance | Press **Advance all** | D or Right |
+| Target first, second or third | Click **1**, **2** or **3** on the diamond | 1, 2 or 3 |
+| Target home plate | Click **H** on the diamond | H or 4 |
 | Aim between practice pitches | Click `<` or `>`, or scroll down for left and up for right | A / D or Left / Right |
 | Center the practice target | Click **Center** | Home |
 | Select a pitch in the browser | Click `<` or `>` | A / D or Left / Right |
@@ -37,7 +39,9 @@ For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\
 | Return to the pitch browser and reset practice | | T |
 | Exit | Window close button | Esc |
 
-Runners start each play on **Auto**. After contact, press a runner button or use its shortcut to take control for the rest of that play. The original runner logic decides when a command can take effect. Press **Auto** to hand control back immediately.
+Runners start each play on **Auto**. After contact, click a destination on the top-right diamond or use the team buttons along the bottom. A gold underline marks an occupied base. The highlighted button shows the current request. The game decides which runners can respond. Press **Auto** to cancel a pending request and return control to the computer.
+
+During a force play, a command can wait briefly while two runners share a base. The latest request wins. After a dropped catch or a pause at a base, the game can resume automatic running.
 
 The buttons use the same 480x320 coordinates as the menu. Runner buttons and swings act on press. Drag off a practice button before releasing to cancel. Black borders ignore clicks. Both Windows modes accept mouse input. The Android game's full touch interface and gestures remain to be recovered.
 
@@ -95,7 +99,7 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Milestones
 
-**Checkpoint 32 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
+**Checkpoint 33 estimates remain at 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
 
 | Milestone | Share of full port | Estimated complete | What works and what is next |
 | --- | ---: | ---: | --- |
@@ -112,7 +116,9 @@ Game mode now carries the random state from swing selection through batting flig
 
 [Checkpoint 32](source/CHECKPOINT-32.md) covers automatic running, manual overrides and three regression tests. The missed catch now produces a force out on Auto. A walk after a fly out advances the runner to second. A single after two fouls and a ball now brings up the next batter.
 
-**Recovery.** Switching to manual running early on a missed catch can still leave two runners on first. If an error appears or fielding runs for 12 seconds, click the field or press Space to restore the start of that pitch. Leave the runners on Auto to retry the same hit.
+[Checkpoint 33](source/CHECKPOINT-33.md) adds individual base commands and the original defender alert animation. The missed catch that could strand two runners on first now finishes at all 50 tested input times for each of the six commands. Two inning-ending force plays preserve the original runner records until the side changes.
+
+If an error appears or fielding runs for 12 seconds, click the field or press Space to restore the start of the pitch. This does not award a result.
 
 ## Implementation and verification
 
@@ -120,11 +126,13 @@ The Windows gameplay and renderer are C11 using Win32 and GDI. Python extracts t
 
 For live fielding, the build translates the supplied APK’s Thumb routines to C and compiles them with MSVC. The game runs these routines every 20 ms. The build keeps generated source, field data and extracted sprites in the local build directory. See [checkpoint 29](source/CHECKPOINT-29.md) for the verification scope.
 
-After a full build, use the following shortcut to recompile the ball physics and compare every batting trajectory with the local reference data. This skips extraction, live ARM comparisons and the viewer. Run the full verification after changing the APK or extractor.
+After a full build, use a shorter command when working on one part of the game. Run the full verification after changing the APK or the scripts that extract cached play data.
 
-```powershell
-python verify_windows.py --quick-flight
-```
+| Command | What it checks |
+| --- | --- |
+| `python verify_windows.py --rebuild-game` | Rebuilds the game, field routines, graphics and artwork, then checks mouse and keyboard runner controls. Reuses the cached plays for the same APK. |
+| `python verify_windows.py --runner-games` | Compiles the viewer with a simulated clock and plays 25 games using the most recent field routines and resources. |
+| `python verify_windows.py --quick-flight` | Recompiles ball physics and compares all batting paths with the cached reference data. |
 
 The solo home-run comparison covers both batters, three directions and all three starting out counts. It checks 2,916 defense frames and the next pitch after each of 18 plays. The Windows test swings with seed 7 and follows Ara through Medica's first called strike. The Windows score display stands in for the Android celebration. Practice stops on later unverified variants. Game mode runs live defense on these variants.
 
@@ -147,6 +155,7 @@ For practice mode, the build runs the nine original fielder AIs and the batter-r
 | `source/src/` | Native gameplay, projection, graphics and Windows entry points |
 | `source/extract_*.py` | Decoders and build-time extraction from the supplied APK |
 | `source/test_*.py` | Original-versus-native comparisons and Windows UI checks |
+| `source/test_runner_games.c` | Accelerated full games, baserunning and inning changes |
 | `verify_windows.py` | Build and verification entry point; detailed results go into `build/` |
 | `source/CHECKPOINT-*.md` | Recovery notes, original routine addresses and test boundaries |
 

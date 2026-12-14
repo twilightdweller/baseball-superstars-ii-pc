@@ -113,7 +113,8 @@ def main(apk, library, directory):
         ref = Reference(archive)
     pixels = C.create_string_buffer(480*320*4)
     compared = 0
-    for group,slot in [(18,0),(16,7),(21,0)]:
+    alerts = []
+    for group,slot in [(18,0),(16,7),(21,0),(15,0)]:
         ab = AtBat()
         ab.play[0x12f] = ab.play[10] = 1
         ab.play[0x12d] = 9
@@ -133,7 +134,8 @@ def main(apk, library, directory):
                 assert n>=0
                 dll.bs2_field_paint(art,data,count,trail,n,pixels)
                 actual = Image.frombytes('RGB',(480,320),pixels.raw,'raw','BGRX')
-                commands = struct.iter_unpack('<iii4H',C.string_at(data,count*20))
+                commands = list(struct.iter_unpack('<iii4H',C.string_at(data,count*20)))
+                alerts.extend((group,tick,x,y,frame) for x,y,_,sheet,frame,_,_ in commands if sheet == 6)
                 lines=list(struct.iter_unpack('<4i2H',C.string_at(trail,n*20)))
                 expected = ref.draw(commands,lines)
                 diff = ImageChops.difference(expected,actual).getbbox()
@@ -146,6 +148,10 @@ def main(apk, library, directory):
             print(f'Group {group} matched all {tick} frames.',flush=True)
         finally:
             dll.bs2_field_close(field)
+    # Player effect zero alternates frames, including the second key's
+    # three-pixel offset. Catch a missing overlay even if both images agree.
+    assert alerts == [(15,11,280,129,0),(15,12,279,134,1),(15,13,272,140,0),
+                      (15,14,273,145,1),(15,15,268,148,0)], alerts
     assert ref.segments>0
     print(f'{ref.segments} line segments, {compared} field views matched {ref.calls} original ARM blits, {480*320*compared:,} pixels.')
 

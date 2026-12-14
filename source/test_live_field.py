@@ -7,9 +7,9 @@ from pathlib import Path
 
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R4, UC_ARM_REG_SP
 from extract_batted_flight import DEFENSE, PATTERNS
-from extract_fly_outs import RUNNERS, minimap, seed_for
+from extract_fly_outs import RUNNERS, RUNNER_MGR, minimap, seed_for
 from extract_simulation import ATT_ENTRY, GAME, PLAY, SEED, machine
-from field_scene import ANIMATIONS, DRAW, SPRITES, TILES, TILE_DRAW, setup_scene
+from field_scene import ALERT_DRAW, ALERT_FRAMES, ANIMATIONS, DRAW, SPRITES, TILES, TILE_DRAW, setup_scene
 
 
 class AtBat(C.Structure):
@@ -43,6 +43,8 @@ def capture_scene(arm, archive):
             alpha=255
         elif pc==0x7ed78:
             lines.append((b,c,d,arm.word(sp),arm.word(sp+4),alpha))
+        elif pc==ALERT_DRAW:
+            append(b,c,0x7fffffff,6,(a-ALERT_FRAMES)//32,d,arm.word(sp))
         elif pc==TILE_DRAW:
             append(b,c,0x80000000,11,(a-TILES-0x1000)//32,d,arm.word(sp))
         elif pc==0xd3938:
@@ -59,13 +61,13 @@ def capture_scene(arm, archive):
                 if arm.word(runner+0x9c)==0: sheet=102
             append(b,c,d,sheet,frame,arm.word(sp+8),arm.word(sp+12))
         cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
-    for pc in (0x18893c,0x7cde0,0x7ed78,0x17daa0,0x17dc04,TILE_DRAW,0xd3938,0xcfcdc,0xcfd10,0x192500,0x17dba4,0x16b924):
+    for pc in (0x18893c,0x7cde0,0x7ed78,0x17daa0,0x17dc04,TILE_DRAW,ALERT_DRAW,0xd3938,0xcfcdc,0xcfd10,0x192500,0x17dba4,0x16b924):
         arm.hook(pc,graphics)
     def draw():
         ops.clear()
         lines.clear()
         arm.call(0xafc78,DRAW,0,0,0,0)
-        for pc in (0xaecf8,0xaf840,0xaedbc,0xaf430,0xaf104,0xaf20c):
+        for pc in (0xaecf8,0xaf840,0xaedbc,0xaf430,0xaf104,0xaf20c,0xaf71c):
             arm.call(pc,DRAW)
         clipped = bytearray()
         for x,y,end_x,end_y,color,opacity in lines:
@@ -78,7 +80,9 @@ def capture_scene(arm, archive):
     return draw
 
 
-def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inputs=None, finish=None, pitches=None):
+def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inputs=None,
+          arm_inputs=None, finish=None, pitches=None, third_out_positions=None):
+    if arm_inputs is None: arm_inputs=inputs
     arm=machine(archive)
     cpu=arm.cpu
     draw=capture_scene(arm,archive)
@@ -90,6 +94,7 @@ def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inp
     handle=dll.bs2_field_open(image,len(image))
     assert handle
     total=commands=0
+    native_positions=(C.c_uint*4)()
     try:
         for play,(group,order,slot,outs) in enumerate(plays):
             if automatic:
@@ -149,7 +154,13 @@ def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inp
                     arm.call(0xb9728,arm.word(DEFENSE+4))
             if not walk:
                 arm.put(0x1fbad8,GAME)
-                for _ in range(order): arm.call(0x9554c,PATTERNS,group)
+                # The APK keeps a cursor for each group across contacts.
+                # Advance from the current variant when a group occurs twice.
+                cursor_addr=PATTERNS+4*(0xc2+group)
+                count=arm.word(PATTERNS+28*group+4)
+                for _ in range((order-arm.word(cursor_addr))%count):
+                    arm.call(0x9554c,PATTERNS,group)
+                assert arm.word(cursor_addr)==order
                 index=arm.call(0x95510,PATTERNS,group)
                 if seed is not None:
                     arm.put(0x1fbad8,0x620000)
@@ -177,12 +188,15 @@ def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inp
             for tick in range(1,601):
                 key=None
                 if inputs and (play,tick) in inputs:
-                    direction=inputs[play,tick]
+                    assert dll.bs2_field_runner_control(handle,inputs[play,tick])==0
+                    assert dll.bs2_field_runner_mode(handle)==inputs[play,tick]
+                if arm_inputs and (play,tick) in arm_inputs:
+                    direction=arm_inputs[play,tick]
                     arm.put(arm.word(GAME+0x290)+0x10,int(direction==0))
-                    assert dll.bs2_field_runner_control(handle,direction)==0
                     if direction:
-                        key={-1:0xfffffff0,1:0x30}[direction]
+                        key={-1:0xfffffff0,1:0x30,2:54,3:50,4:52,5:56}[direction]
                         arm.call(0xab170,DEFENSE,key)
+                before_drop=ab.play[0x1b]
                 state=arm.call(0xad5b4,DEFENSE)
                 if key is not None:
                     arm.call(0xab174,DEFENSE,key)
@@ -193,6 +207,8 @@ def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inp
                 result=dll.bs2_field_tick(handle,ab)
                 where=(group,order,slot,tick)
                 address=C.c_uint()
+                if automatic and not before_drop and ab.play[0x1b]:
+                    assert dll.bs2_field_runner_mode(handle)==0,(where,'runner mode')
                 assert result>=0,(where,hex(dll.bs2_field_fault(handle,address)),hex(address.value))
                 pointer=C.c_void_p()
                 count=dll.bs2_field_sprites(handle,pointer)
@@ -208,21 +224,58 @@ def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inp
                 if seed is not None:
                     seed=arm.word(SEED)
                     assert dll.bs2_field_seed(handle)==seed,(where,'random state')
+                count=dll.bs2_field_runner_positions(handle,native_positions)
+                assert 0<=count<=4 and count==arm.word(RUNNER_MGR+12),(where,'runner count')
+                positions=tuple(arm.word(arm.word(RUNNERS+4*i)+0x8c) for i in range(count))
+                assert tuple(native_positions[:count])==positions,(where,'runner positions')
                 if state and (seed is not None or automatic):
                     bases=[arm.call(0xc8528,0x580000,i,1) for i in (1,2,3)]
                     assert list(map(bool,bases))==list(map(bool,(ab.first,ab.second,ab.third)))
-                    assert sum(map(bool,bases))==arm.word(0x58000c),(where,'duplicate base')
+                    if third_out_positions is not None and play==len(plays)-1:
+                        # Verify the APK's exact terminal state on this inning-ending
+                        # force. No runner will carry into the next inning.
+                        assert result==25 and ab.play[6]==3
+                        assert positions==third_out_positions,(where,positions)
+                    else:
+                        assert sum(map(bool,bases))==count,(where,'duplicate base')
                 total+=1
                 if state:break
             else: raise AssertionError(('Play never ended',group,order))
-        if pitches:
+        if pitches and any(called for _,called in pitches):
             assert (ab.reserved,ab.next_slot)==(1,2)
             assert (ab.play[4],ab.play[5])==(2,1)
         if finish is not None:
             actual=(ab.play[6],ab.first,ab.second,ab.third,ab.play[0x142])
             assert actual==finish,(plays,actual,finish)
+        if third_out_positions is not None:
+            check_next_inning(dll,handle,ab,seed)
     finally: dll.bs2_field_close(handle)
     return total,commands
+
+
+def check_next_inning(dll,handle,previous,seed):
+    """Reuse the live defense after a third out with two records on third.
+
+    The viewer tests cover the side change. Start here with the new inning's
+    empty bases and walk its leadoff hitter, keeping the old field object.
+    """
+    assert previous.reserved and previous.play[6]==3
+    ab=AtBat()
+    ab.play[0x12d]=9
+    ab.play[0x12f]=previous.play[0x12f]+1
+    ab.play[10]=1
+    ab.slot=previous.next_slot
+    assert dll.bs2_field_prepare_pitch(handle,ab)==0
+    ab.play[11]=3
+    assert dll.bs2_field_runner_control(handle,0)==0
+    assert dll.bs2_field_begin_game(handle,ab,-1,None,seed,None)==0
+    for _ in range(600):
+        state=dll.bs2_field_tick(handle,ab)
+        if state: break
+    bases=(C.c_uint*4)()
+    assert state>0 and dll.bs2_field_runner_positions(handle,bases)==1 and bases[0]==1
+    assert (ab.first,ab.second,ab.third)==(ab.slot+1,0,0)
+    assert ab.reserved and not ab.play[6] and not ab.play[0x142]
 
 
 def check_game_paths(dll, image, flight):
@@ -247,6 +300,53 @@ def check_game_paths(dll, image, flight):
     finally:
         dll.bs2_field_close(handle)
     print(f'{samples} batting positions matched the original launch seeds.',flush=True)
+
+
+def sweep_runner_inputs(dll, image):
+    """Try each team and base command on every update of the missed catch."""
+    first=AtBat()
+    first.play[0x12d]=9
+    first.play[0x12f]=first.play[10]=1
+    field=dll.bs2_field_open(image,len(image))
+    assert field
+    try:
+        assert dll.bs2_field_runner_control(field,0)==0
+        assert dll.bs2_field_begin(field,first,4,0)==0
+        for _ in range(600):
+            result=dll.bs2_field_tick(field,first)
+            if result: break
+        assert result==14 and first.first==1
+        first.slot=1
+        first.play[11]=first.play[0x1c]=first.play[0x1e]=first.play[0x1f]=0
+        assert dll.bs2_field_begin(field,first,15,4)==0
+        timings=0
+        for direction in (-1,1,2,3,4,5):
+            for press in range(1,51):
+                ab=AtBat.from_buffer_copy(first)
+                trial=dll.bs2_field_copy(field)
+                assert trial
+                try:
+                    for tick in range(1,601):
+                        if tick==press:
+                            assert dll.bs2_field_runner_control(trial,direction)==0
+                        result=dll.bs2_field_tick(trial,ab)
+                        if result: break
+                    outcome=(ab.play[6],ab.first,ab.second,ab.third)
+                    assert tick>=press and result==14, (direction,press,tick,result)
+                    assert outcome in ((0,2,1,0),(1,2,0,0),(2,0,0,0)), (direction,press,outcome)
+                    assert ab.play[0x142]==0 and ab.reserved, (direction,press)
+                    # A base lookup alone cannot expose two records on first.
+                    positions=(C.c_uint*4)()
+                    count=dll.bs2_field_runner_positions(trial,positions)
+                    occupied=[i for i,slot in enumerate(outcome[1:],1) if slot]
+                    assert count==2-ab.play[6] and sorted(positions[:count])==occupied, (
+                        direction,press,outcome,count,tuple(positions))
+                    timings+=1
+                finally:
+                    dll.bs2_field_close(trial)
+    finally:
+        dll.bs2_field_close(field)
+    print(f'{timings} manual timings resolved with both runners accounted for.',flush=True)
 
 
 def sweep(dll, image, flight):
@@ -286,9 +386,10 @@ def main(apk, library, directory):
     dll=C.CDLL(str(Path(library).resolve()))
     ptr=C.c_void_p
     for name,result,args in (
-            ('open',ptr,[ptr,C.c_size_t]),('close',None,[ptr]),
+            ('open',ptr,[ptr,C.c_size_t]),('copy',ptr,[ptr]),('close',None,[ptr]),
             ('prepare_pitch',C.c_int,[ptr,C.POINTER(AtBat)]),
-            ('runner_control',C.c_int,[ptr,C.c_int]),('seed',C.c_uint,[ptr]),
+            ('runner_control',C.c_int,[ptr,C.c_int]),('runner_mode',C.c_int,[ptr]),
+            ('runner_positions',C.c_int,[ptr,C.POINTER(C.c_uint)]),('seed',C.c_uint,[ptr]),
             ('begin_game',C.c_int,[ptr,C.POINTER(AtBat),C.c_int,C.POINTER(C.c_uint),C.c_uint,C.POINTER(Flight)]),
             ('begin',C.c_int,[ptr,C.POINTER(AtBat),C.c_int,C.c_uint]),
             ('tick',C.c_int,[ptr,C.POINTER(AtBat)]),('fault',C.c_uint,[ptr,C.POINTER(C.c_uint)]),
@@ -300,9 +401,10 @@ def main(apk, library, directory):
     flight=(directory/'batted-flight.bin').read_bytes()
     if '--sweep' in sys.argv:
         check_game_paths(dll,image,flight)
+        sweep_runner_inputs(dll,image)
         sweep(dll,image,flight)
     cases=[[(4,0,0,0),(-1,0,1,0),(15,0,2,0)],[(1,0,1,2)],
-           [(0,81,8,0)],[(21,0,0,0)],[(9,0,0,0)],[(22,15,1,0)],[(18,0,0,0)],[(16,0,7,0)]]
+           [(0,81,8,0)],[(21,0,0,0)],[(9,0,0,0)],[(22,15,1,0)],[(18,0,0,0)],[(16,0,7,0)],[(15,0,0,0)]]
     ticks=commands=0
     with zipfile.ZipFile(apk) as archive:
         for plays in cases:
@@ -330,6 +432,59 @@ def main(apk, library, directory):
             ticks+=n
             commands+=ops
             print(f'{plays} input {keys}: {n} matched updates',flush=True)
+        # On this drop the ARM runner returns through update 12. Feed the
+        # reference an explicit controller schedule, independent of the queue.
+        for keys,reference,finish in (
+                ({(1,1):1}, {(1,1):1,(1,10):0}, (0,2,1,0,0)),
+                ({(1,6):1}, {(1,6):1,(1,10):0}, (1,2,0,0,0)),
+                ({(1,33):1}, {(1,45):1}, (2,0,0,0,0)),
+                ({(1,6):-1,(1,10):1}, {(1,6):-1,(1,10):0,(1,13):1}, (2,0,0,0,0)),
+                ({(1,10):1,(1,12):0}, {}, (1,2,0,0,0))):
+            n,ops=check(archive,dll,image,flight,sequences[0],automatic=True,
+                        inputs=keys,arm_inputs=reference,finish=finish)
+            ticks+=n
+            commands+=ops
+            print(f'Dropped catch input {keys}: {n} matched updates',flush=True)
+        # A command before reaching first used to leave the batter paused
+        # indefinitely. An explicit request for second after arrival is a tag out.
+        for keys,reference,finish in (
+                ({(0,20):1}, {(0,20):1,(0,33):0}, (2,3,0,0,0)),
+                ({(0,34):3}, None, (3,0,0,0,0)),
+                ({(0,34):2,(0,35):4,(0,36):5}, None, (2,3,0,0,0))):
+            n,ops=check(archive,dll,image,flight,[(17,0,2,2)],seed=536321882,
+                        automatic=True,inputs=keys,arm_inputs=reference,finish=finish)
+            ticks+=n
+            commands+=ops
+            print(f'Base selection {keys}: {n} matched updates',flush=True)
+        # Advance All latched a second runner just as the lead runner was
+        # tagged. The individual second-base key resumes the existing move.
+        n,ops=check(archive,dll,image,flight,[(16,2,8,0),(2,0,0,0)],seed=47784954,
+                    pitches=[(47784954,False),(3440983,False)],automatic=True,
+                    inputs={(1,44):1},arm_inputs={(1,44):1,(1,47):3},finish=(2,0,0,0,0))
+        ticks+=n
+        commands+=ops
+        print(f'Advance after tag: {n} matched updates',flush=True)
+        # A throw on this play enters the GsSqrt callbacks at tick 71.
+        # The request arrives while both runners still report first.
+        n,ops=check(archive,dll,image,flight,[(15,5,3,1),(2,1,4,1)],seed=465186907,
+                    pitches=[(465186907,False),(1193339094,False)],automatic=True,
+                    inputs={(1,36):3},arm_inputs={(1,40):3,(1,61):0},finish=(3,0,0,0,0))
+        ticks+=n
+        commands+=ops
+        print(f'Target second during a force play: {n} matched updates',flush=True)
+        # Only these two inning-ending fixtures expect two records on third.
+        # They also repeat groups 15 and 17 with a different variant.
+        for plays,seeds,keys,reference,slot in (
+                ([(15,5,5,0),(16,5,6,0),(15,6,0,2)], [1304780630,157834455,1502989524],
+                 {(1,44):1}, None, 6),
+                ([(17,3,4,1),(17,4,5,1),(16,3,7,2)], [1163839659,1578110991,1325658787],
+                 {(1,37):1,(2,36):1}, {(1,37):1}, 5)):
+            n,ops=check(archive,dll,image,flight,plays,seed=seeds[0],automatic=True,
+                        pitches=[(s,False) for s in seeds],inputs=keys,arm_inputs=reference,
+                        finish=(3,0,0,slot,0),third_out_positions=(3,3))
+            ticks+=n
+            commands+=ops
+            print(f'Third out starting in slot {plays[0][2]+1}: {n} matched updates, next inning walk passed',flush=True)
         pitches=[(1846286945,False),(1871020492,False),(729726902,True)]
         n,ops=check(archive,dll,image,flight,[(10,0,1,0),(11,0,1,0),(15,3,1,0)],
                     seed=pitches[0][0],automatic=True,pitches=pitches,finish=(0,2,0,0,0))
