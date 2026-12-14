@@ -42,6 +42,7 @@ static BS2FieldArt field_art;
 static const uint8_t *field_image;
 static size_t field_image_size;
 static unsigned live_tick, outs_before;
+static int runner_control;
 static char field_error[160];
 static struct {
  BS2LiveField *field;
@@ -148,9 +149,11 @@ static int retry_available(void){
  return game_mode && before_pitch.field && (field_error[0] ||
         ((phase==FIELDING || phase==WALKING || phase==BATTED) && live_tick>=600));
 }
-static void save_field(void){
+static int prepare_field(void){
  bs2_field_close(before_pitch.field);
  before_pitch.field=bs2_field_copy(live_field);
+ runner_control=BS2_RUN_AUTO;
+ return bs2_field_runner_control(live_field,runner_control);
 }
 static void take_or_restart(void) {
  if(retry_available()){
@@ -204,6 +207,7 @@ static void take_or_restart(void) {
    if(!ready)return;
    runs_added=0;
    runs_before_pitch=at_bat.play[0x142];
+   if(bs2_field_prepare_pitch(live_field,&at_bat)){ready=0;return;}
   }
   bs2_begin_normal_pitch(&at_bat);
   at_bat.play[0x11]=at_bat.play[0x1c]=0;
@@ -315,8 +319,7 @@ static void update_appearance(void) {
     ready=0; phase=AIM; return;
    }
    if(game_mode){
-    save_field();
-    if(bs2_field_begin_game(live_field,&at_bat,contact_pattern,&variant_order[contact_pattern],swing_seed,&flight)){field_failure("contact");return;}
+    if(prepare_field() || bs2_field_begin_game(live_field,&at_bat,contact_pattern,&variant_order[contact_pattern],swing_seed,&flight)){field_failure("contact");return;}
     if(bs2_start_ball(&moving_ball,&flight)){field_failure("ball");return;}
     bs2_move_ball(&moving_ball);
     motion_ticks=1;contact_started=now;
@@ -427,8 +430,7 @@ static void update_appearance(void) {
   int state=bs2_taken_pitch_next_state(&at_bat,(now-judge_started)/20u,flow_effect,NULL);
   if(state<0){ready=0;phase=AIM;}
   else if(game_mode && state==24 && last_call==3){
-   save_field();
-   if(bs2_field_begin_game(live_field,&at_bat,-1,NULL,swing_seed,NULL)){field_failure("walk");return;}
+   if(prepare_field() || bs2_field_begin_game(live_field,&at_bat,-1,NULL,swing_seed,NULL)){field_failure("walk");return;}
    outs_before=at_bat.play[6];live_tick=0;field_started=judge_started+31u*20u;phase=WALKING;
    advance_live_field(1);return;
   }
@@ -505,9 +507,34 @@ static void label(int x,int y,const char *s,COLORREF color){
 }
 /* The practice controls share the menu's 480x320 coordinates. A swing is
    timed on press. Other clicks commit on release over the same control. */
-enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT, MATCH };
+enum Click { NONE, FIELD, LEFT_STEP, MIDDLE, RIGHT_STEP, BAT, MATCH, RUN_BACK, RUN_AUTO, RUN_FORWARD };
 static const RECT buttons[]={{310,46,352,76},{356,46,422,76},{426,46,468,76},{374,8,468,38},{374,84,468,114}};
 static enum Click pressed;
+static const RECT runner_buttons[]={{12,284,156,316},{168,284,312,316},{324,284,468,316}};
+
+static int can_run(void){
+ return game_mode && ready && !retry_available() && (phase==BATTED || phase==FIELDING);
+}
+static void send_runner_control(HWND window,int control){
+ if(!can_run())return;
+ runner_control=control;
+ if(bs2_field_runner_control(live_field,control))field_failure("runner input");
+ update_title(window);
+ InvalidateRect(window,NULL,FALSE);
+}
+static void draw_runner_controls(void){
+ const char *names[]={"Return  [A]","Auto  [S]","Advance  [D]"};
+ for(int i=0;i<3;++i){
+  RECT r=runner_buttons[i];
+  int active=runner_control==i-1;
+  SetDCBrushColor(canvas,active?RGB(255,208,104):RGB(18,25,33));
+  FillRect(canvas,&r,(HBRUSH)GetStockObject(DC_BRUSH));
+  SetBkMode(canvas,TRANSPARENT);
+  SetTextColor(canvas,active?RGB(18,25,33):RGB(245,249,252));
+  DrawTextA(canvas,names[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+ }
+ SetBkMode(canvas,OPAQUE);
+}
 
 static int can_aim(void){return taking && !game_mode && (phase==AIM || phase==FOUL);}
 
@@ -536,6 +563,10 @@ static enum Click click_target(HWND window,POINT point){
  GetClientRect(window,&client);
  int x,y;
  if(!menu_screen_point(client.right,client.bottom,point.x,point.y,&x,&y))return NONE;
+ if(can_run()){
+  for(int i=0;i<3;++i)
+   if(PtInRect(&runner_buttons[i],(POINT){x,y}))return (enum Click)(RUN_BACK+i);
+ }
  if(!taking || can_aim()){
   for(int i=0;i<(taking?3:5);++i)
    if(PtInRect(&buttons[i],(POINT){x,y}))return (enum Click)(LEFT_STEP+i);
@@ -718,6 +749,7 @@ static void render(void){
    if(phase==FIELDING || phase==WALKING ||
       (phase==COMPLETE && !game_break && !game_final && game_result!=GAME_STRIKEOUT))draw_live_field();
    game_panel();
+   if(can_run())draw_runner_controls();
    return;
   }
   if(phase==WALKING || phase==WALK_COMPLETE || phase==FIELDING || phase==FIELD_COMPLETE)draw_defense_map((GetTickCount()-field_started)/20u+1);
@@ -906,6 +938,10 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   }
   if(w=='A')w=VK_LEFT;
   if(w=='D')w=VK_RIGHT;
+  if(can_run() && (w==VK_LEFT || w==VK_RIGHT || w=='S' || w==VK_DOWN)){
+   send_runner_control(window,w==VK_LEFT?BS2_RUN_RETURN:w==VK_RIGHT?BS2_RUN_ADVANCE:BS2_RUN_AUTO);
+   return 0;
+  }
   if(taking){
    if(w==VK_SPACE)take_or_restart();
    else if(w=='X')swing();
@@ -930,6 +966,7 @@ static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
  case WM_LBUTTONDOWN:{
   enum Click hit=click_target(window,(POINT){(short)LOWORD(l),(short)HIWORD(l)});
   if(!hit)return 0;
+  if(hit>=RUN_BACK){send_runner_control(window,(int)hit-RUN_AUTO);return 0;}
   if(taking && phase==DELIVERY){swing();return 0;}
   if(taking && !retry_available() && phase!=AIM && phase!=FOUL && phase!=COMPLETE && phase!=CONTACT &&
      phase!=FIELD_COMPLETE && phase!=WALK_COMPLETE)return 0;

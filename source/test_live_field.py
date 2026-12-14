@@ -78,7 +78,7 @@ def capture_scene(arm, archive):
     return draw
 
 
-def check(archive, dll, image, flight, plays, seed=None):
+def check(archive, dll, image, flight, plays, seed=None, *, automatic=False, inputs=None, finish=None, pitches=None):
     arm=machine(archive)
     cpu=arm.cpu
     draw=capture_scene(arm,archive)
@@ -91,7 +91,11 @@ def check(archive, dll, image, flight, plays, seed=None):
     assert handle
     total=commands=0
     try:
-        for group,order,slot,outs in plays:
+        for play,(group,order,slot,outs) in enumerate(plays):
+            if automatic:
+                # Give only the field scene to the original offensive controller.
+                arm.put(arm.word(GAME+0x290)+0x10,1)
+                assert dll.bs2_field_runner_control(handle,0)==0
             if seed is not None:
                 if not total:
                     arm.call(0xc84d4,0x580000)
@@ -108,6 +112,24 @@ def check(archive, dll, image, flight, plays, seed=None):
                 arm.put(0x1fbad8,0x610000)
                 if group!=-1:
                     arm.call(0x981b8,0x580000,1)
+            if pitches:
+                # Repeat the original pitch-selection reset between contacts.
+                # Preserve the count after two fouls, then apply the called ball
+                # through the APK event dispatcher, independently of the bridge.
+                seed,called_ball=pitches[play]
+                ab.play[0x11]=1
+                cpu.mem_write(PLAY,bytes(ab.play))
+                arm.call(0xd7f64,PLAY)
+                assert dll.bs2_field_prepare_pitch(handle,ab)==0
+                assert bytes(ab.play)==cpu.mem_read(PLAY,0x180)
+                if called_ball:
+                    ab.play[5]+=1
+                    ab.play[11]=ab.play[12]=2
+                    arm.call(0xcf5e4,GAME+0x60,0xbba,2,0)
+                    assert arm.word(GAME+0x330)==2
+                    assert cpu.mem_read(PLAY+11,1)==b'\x02'
+                    arm.call(0xd7f64,PLAY)
+                    assert dll.bs2_field_prepare_pitch(handle,ab)==0
             ab.slot=slot
             ab.play[6]=outs
             walk=group==-1
@@ -122,6 +144,9 @@ def check(archive, dll, image, flight, plays, seed=None):
             arm.put(arm.word(0x1f9d44)+0xc0,2 if walk else 1)
             if seed is not None:
                 arm.put(SEED,seed)
+                if walk:
+                    # Start the independent walk reference with a fresh dead ball.
+                    arm.call(0xb9728,arm.word(DEFENSE+4))
             if not walk:
                 arm.put(0x1fbad8,GAME)
                 for _ in range(order): arm.call(0x9554c,PATTERNS,group)
@@ -150,7 +175,17 @@ def check(archive, dll, image, flight, plays, seed=None):
                     assert cursor.value==(order+1)%count
                 assert dll.bs2_field_seed(handle)==arm.word(SEED)
             for tick in range(1,601):
+                key=None
+                if inputs and (play,tick) in inputs:
+                    direction=inputs[play,tick]
+                    arm.put(arm.word(GAME+0x290)+0x10,int(direction==0))
+                    assert dll.bs2_field_runner_control(handle,direction)==0
+                    if direction:
+                        key={-1:0xfffffff0,1:0x30}[direction]
+                        arm.call(0xab170,DEFENSE,key)
                 state=arm.call(0xad5b4,DEFENSE)
+                if key is not None:
+                    arm.call(0xab174,DEFENSE,key)
                 if cpu.mem_read(PLAY+0x142,1)[0]!=ab.play[0x142]:
                     cpu.mem_write(GAME+0x1241,b'\x01')
                 cpu.mem_write(arm.word(0x1f9d44)+0xb8,bytes([bool(arm.call(0x16bc54,GAME))]))
@@ -173,13 +208,19 @@ def check(archive, dll, image, flight, plays, seed=None):
                 if seed is not None:
                     seed=arm.word(SEED)
                     assert dll.bs2_field_seed(handle)==seed,(where,'random state')
-                    if state:
-                        bases=[arm.call(0xc8528,0x580000,i,1) for i in (1,2,3)]
-                        assert list(map(bool,bases))==list(map(bool,(ab.first,ab.second,ab.third)))
-                        assert sum(map(bool,bases))==arm.word(0x58000c),(where,'duplicate base')
+                if state and (seed is not None or automatic):
+                    bases=[arm.call(0xc8528,0x580000,i,1) for i in (1,2,3)]
+                    assert list(map(bool,bases))==list(map(bool,(ab.first,ab.second,ab.third)))
+                    assert sum(map(bool,bases))==arm.word(0x58000c),(where,'duplicate base')
                 total+=1
                 if state:break
             else: raise AssertionError(('Play never ended',group,order))
+        if pitches:
+            assert (ab.reserved,ab.next_slot)==(1,2)
+            assert (ab.play[4],ab.play[5])==(2,1)
+        if finish is not None:
+            actual=(ab.play[6],ab.first,ab.second,ab.third,ab.play[0x142])
+            assert actual==finish,(plays,actual,finish)
     finally: dll.bs2_field_close(handle)
     return total,commands
 
@@ -246,7 +287,8 @@ def main(apk, library, directory):
     ptr=C.c_void_p
     for name,result,args in (
             ('open',ptr,[ptr,C.c_size_t]),('close',None,[ptr]),
-            ('seed',C.c_uint,[ptr]),
+            ('prepare_pitch',C.c_int,[ptr,C.POINTER(AtBat)]),
+            ('runner_control',C.c_int,[ptr,C.c_int]),('seed',C.c_uint,[ptr]),
             ('begin_game',C.c_int,[ptr,C.POINTER(AtBat),C.c_int,C.POINTER(C.c_uint),C.c_uint,C.POINTER(Flight)]),
             ('begin',C.c_int,[ptr,C.POINTER(AtBat),C.c_int,C.c_uint]),
             ('tick',C.c_int,[ptr,C.POINTER(AtBat)]),('fault',C.c_uint,[ptr,C.POINTER(C.c_uint)]),
@@ -270,14 +312,34 @@ def main(apk, library, directory):
             print(f'{plays}: {n} matched updates',flush=True)
         # Exercise a catch with first occupied and an independent forced walk.
         sequences=[[(4,0,0,0),(15,4,1,0)],[(4,0,0,0),(-1,0,1,0)]]
-        if '--walk-after-fly' in sys.argv:
-            # Reproducer for the unresolved advance after a runner returns to first.
-            sequences.append(sequences[0]+[(-1,0,2,1)])
         for plays in sequences:
             n,ops=check(archive,dll,image,flight,plays,seed=12)
             ticks+=n
             commands+=ops
             print(f'{plays}: {n} updates with continuous random state',flush=True)
+        # Both former blockers run by default. Retain the old command-line flag
+        # so the checkpoint 31 walk reproducer still exercises manual runners.
+        walk_after_fly=sequences[0]+[(-1,0,2,1)]
+        for plays,initial_seed,keys,expected in (
+                (walk_after_fly,12,None,(1,3,1,0,0)),
+                (sequences[0],None,None,(1,2,0,0,0)),
+                (sequences[0],None,{(1,14):1},(2,0,0,0,0)),
+                (sequences[0],None,{(1,14):-1,(1,15):0},(1,2,0,0,0))):
+            n,ops=check(archive,dll,image,flight,plays,seed=initial_seed,automatic=True,
+                        inputs=keys,finish=expected)
+            ticks+=n
+            commands+=ops
+            print(f'{plays} input {keys}: {n} matched updates',flush=True)
+        pitches=[(1846286945,False),(1871020492,False),(729726902,True)]
+        n,ops=check(archive,dll,image,flight,[(10,0,1,0),(11,0,1,0),(15,3,1,0)],
+                    seed=pitches[0][0],automatic=True,pitches=pitches,finish=(0,2,0,0,0))
+        ticks+=n
+        commands+=ops
+        print(f'Foul, foul, ball, single: {n} matched updates',flush=True)
+        if '--walk-after-fly' in sys.argv:
+            n,ops=check(archive,dll,image,flight,walk_after_fly,seed=12,finish=(1,3,1,0,0))
+            ticks+=n
+            commands+=ops
     print(f'{ticks} updates, {commands} stadium and sprite commands matched the original ARM routines.')
 
 if __name__=='__main__':

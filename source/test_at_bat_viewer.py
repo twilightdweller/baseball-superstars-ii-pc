@@ -133,6 +133,35 @@ def wheel(delta):
     mouse(0x20a, point.x, point.y, (delta & 65535) << 16)
 
 
+if '--runner-controls' in sys.argv[2:]:
+    viewer = subprocess.Popen([sys.argv[1], '--game', '--seed', '12'],startupinfo=startup)
+    try:
+        hwnd = wait_for(window, 'game window')
+        assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
+        capture(hwnd)  # Establish a 480 by 320 client before sending clicks.
+        click()
+        wait_for(lambda: 'Pitch 1 | Ball |' in title() and 'Ready' in title(), 'first ball')
+        click()
+        time.sleep(0.304)
+        click()
+        wait_for(lambda: 'Ball in play' in title() or 'Fielding' in title(), 'live runners')
+        def selected():
+            frame=capture(hwnd).convert('RGB')
+            return [x for x in (16,172,328) if frame.getpixel((x,288))==(255,208,104)]
+        assert selected()==[172],title()
+        for x in (328,16,172):
+            click(x,300)
+            assert selected()==[x],(title(),x)
+        for code,x in ((ord('A'),16),(0x27,328),(ord('S'),172)):
+            ui.SendMessageW(hwnd,0x100,code,0)
+            assert selected()==[x],(title(),code)
+        wait_for(lambda: ' | Complete' in title(), 'runner control play')
+        print('Mouse and keyboard runner controls passed.',title())
+    finally:
+        if viewer.poll() is None:
+            viewer.kill()
+    sys.exit(0)
+
 if '--game' in sys.argv[2:]:
     viewer = subprocess.Popen([sys.argv[1], '--game', '--seed', '12'], startupinfo=startup)
     try:

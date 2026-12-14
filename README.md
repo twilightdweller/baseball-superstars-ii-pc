@@ -24,6 +24,9 @@ For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\
 | --- | --- | --- |
 | Pitch or continue | Click the field | Space |
 | Swing during delivery | Left button down | X |
+| Tell runners to return | Press **Return** | A or Left |
+| Restore automatic running | Press **Auto** | S or Down |
+| Tell runners to advance | Press **Advance** | D or Right |
 | Aim between practice pitches | Click `<` or `>`, or scroll down for left and up for right | A / D or Left / Right |
 | Center the practice target | Click **Center** | Home |
 | Select a pitch in the browser | Click `<` or `>` | A / D or Left / Right |
@@ -34,7 +37,9 @@ For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\
 | Return to the pitch browser and reset practice | | T |
 | Exit | Window close button | Esc |
 
-The buttons use the same 480x320 coordinates as the menu. Drag off a button before releasing to cancel. Black borders ignore clicks. Both Windows modes accept mouse input. The Android game's full touch interface and gestures remain to be recovered.
+Runners start each play on **Auto**. After contact, press a runner button or use its shortcut to take control for the rest of that play. The original runner logic decides when a command can take effect. Press **Auto** to hand control back immediately.
+
+The buttons use the same 480x320 coordinates as the menu. Runner buttons and swings act on press. Drag off a practice button before releasing to cancel. Black borders ignore clicks. Both Windows modes accept mouse input. The Android game's full touch interface and gestures remain to be recovered.
 
 <details>
 <summary>Practice controls and reproducible fielding plays</summary>
@@ -90,7 +95,7 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Milestones
 
-**Checkpoint 31 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
+**Checkpoint 32 estimates are 39% for the full port and 67% for batter gameplay.** These estimates weight the implementation work in the table below. Pitching through match flow account for 45% of the full port.
 
 | Milestone | Share of full port | Estimated complete | What works and what is next |
 | --- | ---: | ---: | --- |
@@ -105,7 +110,9 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 Game mode now carries the random state from swing selection through batting flight, live defense and the next pitch. The field renderer draws fading ball trails. Across three plays, 264 field frames matched the APK's RGB565 drawing routines using the same scene commands. Other particles, celebrations and the camera transition still need comparison. See [checkpoint 31](source/CHECKPOINT-31.md).
 
-**Known fielding failures.** A missed catch can leave two runners on one base. A walk after a fly out can stall. If the game reports an unresolved play or fielding runs for 12 seconds, click the field or press Space to restore the start of that pitch. Change the swing timing or take the pitch. Identical input can repeat the failure.
+[Checkpoint 32](source/CHECKPOINT-32.md) covers automatic running, manual overrides and three regression tests. The missed catch now produces a force out on Auto. A walk after a fly out advances the runner to second. A single after two fouls and a ball now brings up the next batter.
+
+**Recovery.** Switching to manual running early on a missed catch can still leave two runners on first. If an error appears or fielding runs for 12 seconds, click the field or press Space to restore the start of that pitch. Leave the runners on Auto to retry the same hit.
 
 ## Implementation and verification
 

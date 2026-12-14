@@ -147,6 +147,8 @@ def main():
         run('test-live-field', [sys.executable,'test_live_field.py',str(apk),str(BUILD / 'bs2-live-field.dll'),str(BUILD),'--sweep'])
     if live and simulation and occupied_fly and home_runs and walks and double_plays and ground and defense and 'graphics' in built_libraries and run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]):
         if compile_target('BS2-Pitch-Motion', viewer, gui=True):
+            run('test-runner-controls', [sys.executable,'test_at_bat_viewer.py',
+                str(BUILD / 'BS2-Pitch-Motion.exe'), '--runner-controls'])
             run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
                 str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])
             run('test-at-bat-viewer', [sys.executable, 'test_at_bat_viewer.py', str(BUILD / 'BS2-Pitch-Motion.exe')])

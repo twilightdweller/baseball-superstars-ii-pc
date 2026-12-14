@@ -12,8 +12,11 @@ BS2LiveField *bs2_field_open(const void *image,size_t size);
 BS2LiveField *bs2_field_copy(const BS2LiveField *src);
 void bs2_field_close(BS2LiveField *f);
 int bs2_field_begin(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order);
+int bs2_field_prepare_pitch(BS2LiveField *f,BS2AtBat *ab);
 int bs2_field_begin_game(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned *order,
                          uint32_t seed,BS2Flight *flight);
+enum BS2RunnerControl { BS2_RUN_RETURN=-1, BS2_RUN_AUTO=0, BS2_RUN_ADVANCE=1 };
+int bs2_field_runner_control(BS2LiveField *f,int control);
 uint32_t bs2_field_seed(BS2LiveField *f);
 int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab);
 int bs2_field_frame(BS2LiveField *f,const BS2MapDraw **commands);

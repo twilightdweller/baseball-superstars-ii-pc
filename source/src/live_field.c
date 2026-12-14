@@ -13,6 +13,7 @@ struct BS2LiveField {
     BS2TrailLine lines[20];
     unsigned line_count,alpha;
     uint8_t id[4];
+    int runner_key;
 };
 static uint32_t little(const uint8_t *p){uint32_t v;memcpy(&v,p,4);return v;}
 static int object_index(uint32_t p){
@@ -176,6 +177,17 @@ static int occupants(BS2LiveField *f,uint8_t *slots){
     }
     return m->failed?-1:0;
 }
+/* ResetMotion calls ResetSession at 0x16a808 on pitch selection. Preserve
+   the count, lineup and runners while dropping the previous contact flags. */
+int bs2_field_prepare_pitch(BS2LiveField *f,BS2AtBat *ab){
+    if(!f || !ab)return -1;
+    Machine *m=&f->machine;
+    memcpy(m->memory+PLAY,ab->play,sizeof ab->play);
+    call(f,0xd7f64,PLAY,0,0);
+    if(m->failed)return -1;
+    memcpy(ab->play,m->memory+PLAY,sizeof ab->play);
+    return 0;
+}
 static int begin_play(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order,
                       uint32_t seed,int game,BS2Flight *flight){
     if(!f || !ab || ab->batting_slot>8 || ab->play[6]>2 || ab->play[9] ||
@@ -216,7 +228,16 @@ static int begin_play(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned order,
     }
     memcpy(m->memory+PLAY,ab->play,sizeof(ab->play));
     SB(PLAY+0x11,walk?0:1);SB(PLAY+0x26,walk?2:1);SW(env+0xc0,walk?2:1);
-    if(game)SW(SEED,seed);
+    if(game){
+        /* PitchJudge (0x169fae) and DoEvent 0xbba (0x173c7a) mirror the
+           current call here. EndOfDefense checks it before reserving a batter. */
+        SW(GAME+0x330,ab->play[11]);
+        SW(SEED,seed);
+        /* A walk skips BattingBall. If a throw survives the last play,
+           ExpectBallState (0x97614) returns without inspecting this play.
+           Give the dead ball the same initialization as the first walk. */
+        if(walk && W(m->ball+0x9b8)==1)call(f,0xb9728,m->ball,0,0);
+    }
     if(!walk){
         const uint8_t *variant=m->variants[pattern]+8*order;
         if(game){
@@ -250,6 +271,16 @@ int bs2_field_begin_game(BS2LiveField *f,BS2AtBat *ab,int pattern,unsigned *orde
     *order=(*order+1)%f->machine.counts[pattern];
     return 0;
 }
+/* CBBGGameRun::IsUserAttack, 0x163d98. The batting side is always
+   team zero here. Only the field scene uses these controllers. */
+int bs2_field_runner_control(BS2LiveField *f,int control){
+    if(!f || control<BS2_RUN_RETURN || control>BS2_RUN_ADVANCE)return -1;
+    Machine *m=&f->machine;
+    SW(W(GAME+0x290)+0x10,control==BS2_RUN_AUTO);
+    /* Runner PreUpdate (0x9ca44) consumes a single key each update. */
+    f->runner_key=control==BS2_RUN_ADVANCE?0x30:control==BS2_RUN_RETURN?-16:0;
+    return m->failed?-1:0;
+}
 uint32_t bs2_field_seed(BS2LiveField *f){
     Machine *m=&f->machine;
     return W(SEED);
@@ -275,7 +306,12 @@ int bs2_field_tick(BS2LiveField *f,BS2AtBat *ab){
     if(!f || !ab || f->finished)return -1;
     Machine *m=&f->machine;
     ++f->tick;
+    if(f->runner_key)call(f,0xab170,DEFENSE,(uint32_t)f->runner_key,0);
     uint32_t ended=call(f,0xad5b4,DEFENSE,0,0);
+    if(f->runner_key){
+        call(f,0xab174,DEFENSE,(uint32_t)f->runner_key,0);
+        f->runner_key=0;
+    }
     if(!m->failed){
         if(B(PLAY+0x142)!=ab->play[0x142])SB(GAME+0x1241,1);
         uint32_t shown=call(f,0x16bc54,GAME,0,0);
