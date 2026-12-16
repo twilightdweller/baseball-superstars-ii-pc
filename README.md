@@ -1,14 +1,28 @@
 # Baseball Superstars II for Windows
 
-The goal is to recompile the full Android edition of *Baseball Superstars II* for native 64-bit Windows, with offline play, the original game modes, saves and progression. The current playable build covers the batting side of one fixed matchup.
+This project recompiles the Android edition of *Baseball Superstars II* for native 64-bit Windows. The goal is the full offline game, including modes, saves and progression.
 
-**Play a nine-inning game as the visiting batters.** The pitcher chooses a location using the APK's normal-difficulty tables. Click to pitch, then click as the ball reaches the plate to swing, or let it pass. Bat through the nine lineup slots, carry runners and outs into the next appearance, and see the line score after each opposing turn. Tied games go to extra innings. The final screen shows hits, home runs, walks and strikeouts.
+**Start from the original main menu.** [Checkpoint 35](source/CHECKPOINT-35.md) runs the original application startup, menu and Exhibition setup on Windows. Build from your own APK and open `Play-Original-Menu.cmd`. Click **Exhibition**, click the highlighted name again, then choose **New Game**. Select the player and CPU teams, then use the lower-right arrow for the stadium, super players and game information. Click the field to clear the introduction. The original touch buttons accept mouse input.
 
-The fixed matchup puts Ara and Medica against Celine. On contact, nine defenders and the runners act on the live ball. The view switches from the swing to the stadium, where you can watch catches, throws and runners advancing. Walks use the same runner manager. The CPU now plays its half pitch by pitch using the recompiled simulation. The result appears on the inning scoreboard. Pitching controls, pitch variety, pickoff throws, bunts, special swings and roster selection remain open.
+The original path is experimental. The verified route reaches the first inning. **Its saves last only for this session.** F5 restarts with a fresh profile and Esc exits. The host runs through blank loading frames before opening the window. It does not play sound or show Android overlays. If execution stops at an unsupported call, the window title shows its address.
+
+**Choose the separate batter game for a complete match.** Open `Play-Batter-Game.cmd` after a full build.
+
+The separate batter game puts you on the visiting team for nine innings. The pitcher chooses a location using the APK's normal-difficulty tables. Click to pitch, then click as the ball reaches the plate to swing, or let it pass. Bat through the nine lineup slots, carry runners and outs into the next appearance, and see the line score after each opposing turn. Tied games go to extra innings. The final screen shows hits, home runs, walks and strikeouts.
+
+This fixed matchup puts Ara and Medica against Celine. Nine defenders and the runners act on the live ball. The view switches from the swing to the stadium for catches, throws and baserunning. Walks use the same runner manager. The CPU plays its half pitch by pitch using the recompiled simulation. The result appears on the inning scoreboard.
 
 ## Build and play
 
-Use Windows x64, Visual Studio 2022 C++ Build Tools with the Windows SDK, and Python 3.11 with `pyelftools`, `unicorn`, and `Pillow`. Place your own matching APK at `baseball-superstars-ii.apk` in the checkout, or pass its path with `--apk`. From the repository root in PowerShell, run:
+Use Windows x64, Visual Studio 2022 C++ Build Tools with the Windows SDK, and Python 3.11 with `pyelftools`, `unicorn` and `Pillow`. Place your matching APK at `baseball-superstars-ii.apk` in the checkout or pass its path with `--apk`. For the original menu and Exhibition path alone, run these commands from the repository root in PowerShell.
+
+```powershell
+python -m pip install pyelftools unicorn Pillow
+python verify_windows.py --verify-startup
+.\Play-Original-Menu.cmd
+```
+
+For both executables and the complete test suite, use the following commands.
 
 ```powershell
 python -m pip install pyelftools unicorn Pillow
@@ -18,7 +32,9 @@ python verify_windows.py
 
 For an APK in a different folder, use `python verify_windows.py --apk "C:\Games\BaseballSuperstarsII.apk"`. The tested APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`. The build embeds artwork, batting launch inputs and fielding data from that file. Windows calculates the batting-view flight after contact.
 
-**Start playing.** Double-click `Play-Batter-Game.cmd` or choose **Game** in the pitch browser. Click the field to start a pitch. A second click during delivery swings on button-down. Letting the pitch pass records a take. Click after the result to continue. Open `Play-At-Bat.cmd` or choose **Bat** for practice with manual pitch placement.
+### Separate batter game controls
+
+Double-click `Play-Batter-Game.cmd` or choose **Game** in the pitch browser. Click the field to start a pitch. A second click during delivery swings on button-down. Letting the pitch pass records a take. Click after the result to continue. Open `Play-At-Bat.cmd` or choose **Bat** for practice with manual pitch placement.
 
 | Action | Mouse | Keyboard |
 | --- | --- | --- |
@@ -43,7 +59,7 @@ Runners start each play on **Auto**. After contact, click a destination on the t
 
 During a force play, a command can wait briefly while two runners share a base. The latest request wins. After a dropped catch or a pause at a base, the game can resume automatic running.
 
-The buttons use the same 480x320 coordinates as the menu. Runner buttons and swings act on press. Drag off a practice button before releasing to cancel. Black borders ignore clicks. Both Windows modes accept mouse input. The Android game's full touch interface and gestures remain to be recovered.
+The buttons use the same 480x320 coordinates as the menu. Runner buttons and swings act on press. Drag off a practice button before releasing to cancel. Black borders ignore clicks. The original menu executable forwards single-pointer input. Android multitouch and gestures remain open.
 
 <details>
 <summary>Practice controls and reproducible fielding plays</summary>
@@ -99,21 +115,16 @@ To see the two-out decision with the same seed, start a fresh process and take t
 
 ## Recompilation progress
 
-[Checkpoint 34](source/CHECKPOINT-34.md) adds live opposing turns, the beginning of the original application startup path, and a separate test of the data manager loading all 20 standard teams and the two ace pools. The Windows game still starts in the prepared matchup. The two startup tests run independently.
+The translator builds all 7,219 sized Thumb functions and 33 ARM virtual-call adapters found in the supported library. That covers 7,252 of 7,329 distinct sized function addresses in its text section. The remaining 77 are ARM runtime routines, including compiler helpers. The host supplies the arithmetic operations used by the tested paths. Generated code counts do not measure how much of the game works.
 
-The full build counts 1,633 translated functions among 7,329 distinct function addresses with a nonzero size in the library's executable text section. Four partial blocks are tracked separately. The counts measure generated code. They cannot predict a completion date or show which branches have been played.
+| Path | Verified behavior |
+| --- | --- |
+| Original application startup | The JNI entry runs through the return from application initialization. Both tested locales load 24 assets and create or reload three saves. |
+| Original menu and Exhibition | Mouse input reaches player and CPU selection, stadium setup, special players, the lineup screen and the first inning. |
+| Separate batter game | Live opposing turns, defense, base commands, scoring, skipped halves and walk-offs. See [checkpoint 34](source/CHECKPOINT-34.md). |
+| Other modes and progression | Menu entries are visible. Season, player development, persistent profiles and full games through the original route still need verification. |
 
-| Selected subsystem | Translated functions | Current verification |
-| --- | ---: | --- |
-| Defender and runner AI | 146/146 and 73/73 | Live pursuit, throws, catches and runner commands in the fixed matchup |
-| Play data | 45/45 | Scoring, inning changes, skipped halves and walk-offs |
-| CPU simulation | 8/28 | The pitch selector and its two outcomes, with runners and random state checked after each pitch |
-| Application startup | 2/19 | Native screen initialization reaches the first application-start event |
-| Data manager | 6/146 | Standard teams, ace pitchers and ace batters in both resource languages |
-| Game controller | 26/231 | Individual routines in the Windows match loop |
-| Menu, season and player development controllers | 0/94, 0/230 and 0/246 | Original menu navigation, mode progression and save integration remain open |
-
-The next step is to run the body of `EvAppStart` and connect it to the data manager. That path needs the original device, clock, sound, graphics, font, resource and save services. The build records per-class counts, partial blocks, JNI entry points and Java declarations in `build/translation.json`.
+The build records the translation inventory in `translation.json` and the translated entries observed during the two startup tests in `boot-coverage.json` and `display-coverage.json`. The original-menu build writes these files under `build/startup/`. The full build uses `build/`.
 
 Game mode now carries the random state from swing selection through batting flight, live defense and the next pitch. The field renderer draws fading ball trails. Across three plays, 264 field frames matched the APK's RGB565 drawing routines using the same scene commands. Other particles, celebrations and the camera transition still need comparison. See [checkpoint 31](source/CHECKPOINT-31.md).
 
@@ -129,11 +140,11 @@ The Windows gameplay and renderer use C11, Win32 and GDI. Python extracts the su
 
 For live fielding, the build translates the supplied APK’s Thumb routines to C and compiles them with MSVC. The game runs these routines every 20 ms. The build keeps generated source, field data and extracted sprites in the local build directory. See [checkpoint 29](source/CHECKPOINT-29.md) for the verification scope.
 
-For work on original startup and roster loading, run `python verify_windows.py --verify-startup` directly with the matching APK. This uses a separate build directory and needs no batting or fielding data. The other short commands below use caches from a full build.
+The original application build works directly from the supplied APK and needs no gameplay cache. The other targeted commands below use data from a full build.
 
 | Command | What it checks |
 | --- | --- |
-| `python verify_windows.py --verify-startup` | Compiles the startup and roster routines and compares the original application entry and team records against ARM. |
+| `python verify_windows.py --verify-startup` | Compare boot, roster data, save reloads and the Exhibition replay against ARM. Build and test the original Windows application. |
 | `python verify_windows.py --verify-cpu` | Recompiles the shared runtime and checks startup, rosters, CPU pitches, scoring and inning transitions against ARM. Leaves the playable executable in place. |
 | `python verify_windows.py --rebuild-game` | Rebuilds the game, translated routines, graphics and artwork, then checks mouse and keyboard runner controls. Reuses the cached plays for the same APK. |
 | `python verify_windows.py --runner-games` | Compiles the viewer with a simulated clock and plays 25 games using the most recent field routines and resources. |

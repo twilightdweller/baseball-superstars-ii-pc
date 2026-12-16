@@ -51,7 +51,7 @@ int bs2_load_rosters(const void *image,size_t size,unsigned language,
         if(!valid_table(&files[i]))return -1;
         for(unsigned j=0;j<i;j++)if(!strcmp(files[i].path,files[j].path))return -1;
     }
-    RuntimePlatform platform={files,count,language,0};
+    RuntimePlatform platform={.files=files,.count=count,.locale=language};
     BS2LiveField *ctx=runtime_open(image,size,&platform);
     if(!ctx)return -1;
     int result=load(ctx,&platform,output);

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import zipfile
@@ -25,7 +26,7 @@ def main():
     parser.add_argument('--apk', type=Path, default=ROOT / 'baseball-superstars-ii.apk')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--verify-startup', action='store_true',
-                      help='Build just startup and roster loading from the APK. No gameplay cache required.')
+                      help='Build and check the original Windows menu from the APK. No match cache required.')
     mode.add_argument('--verify-cpu', action='store_true',
                       help='Check native team loading and live CPU turns against ARM, without replacing the viewer.')
     mode.add_argument('--rebuild-game', action='store_true',
@@ -64,7 +65,8 @@ def main():
     common = ['cl', '/nologo', '/std:c11', '/O2', '/W4', '/WX', '/MT', '/Fo:' + str(output_dir) + '\\']
 
     def compile_target(name, sources, dll=False, gui=False):
-        output = output_dir / (name + ('.dll' if dll else '.exe'))
+        target_dir = BUILD if name=='BS2-Original' else output_dir
+        output = target_dir / (name + ('.dll' if dll else '.exe'))
         # Remove a previous output so a failed build cannot run a stale binary.
         output.unlink(missing_ok=True)
         if dll:
@@ -73,7 +75,16 @@ def main():
                 output.with_suffix(suffix).unlink(missing_ok=True)
         command = common + (['/LD'] if dll else []) + sources + ['/Fe:' + str(output)]
         compile_resources = ''
-        if gui:
+        if name=='BS2-Original':
+            resource_file = output_dir/'original.rc'
+            resource_file.write_text(
+                f'101 RCDATA "{(output_dir/"program-data.bin").as_posix()}"\n'
+                f'102 RCDATA "{(output_dir/"program-assets.bin").as_posix()}"\n', encoding='utf-16')
+            resource = output_dir/'original.res'
+            compile_resources = subprocess.list2cmdline(
+                ['rc.exe','/nologo','/fo',str(resource),str(resource_file)])+'\nif errorlevel 1 exit /b 1\n'
+            command += [str(resource),'/link','gdi32.lib','user32.lib','/SUBSYSTEM:WINDOWS']
+        elif gui:
             resource_file = BUILD / 'batting-art.rc'
             bitmap_names = ['batting-view-1.bmp', 'batting-view-2.bmp', 'pitch-ball.bmp', 'swing-1.bmp', 'swing-2.bmp']
             resource_file.write_text(''.join(
@@ -116,7 +127,7 @@ def main():
                'taken_pitch', 'pitch_rules', 'pitch_flow', 'batting', 'batted_flight', 'fly_out', 'ground_out', 'force_play', 'walk', 'home_run', 'trajectory', 'ball_motion']]
     field_obj = output_dir / 'field_pages.obj'
     viewer.extend(['src/live_field.c','src/field_raster.c','src/simulation.c',
-                   'src/platform.c','src/roster.c',str(field_obj)])
+                   'src/platform.c','src/program.c','src/roster.c',str(field_obj)])
     if args.runner_games:
         resources = BUILD / 'batting-art.res'
         if not resources.is_file() or not field_obj.is_file():
@@ -136,7 +147,22 @@ def main():
         script = output_dir / 'build-field-pages.cmd'
         script.write_text('@echo off\ncall "' + str(vcvars) + '" -arch=x64 -host_arch=x64\n'
                           'if errorlevel 1 exit /b 1\n' + subprocess.list2cmdline(command) + '\n')
-        return run('build-field-pages', ['cmd.exe', '/d', '/c', str(script)])
+        # This is by far the largest object. Check both inputs and output
+        # before reusing it, even when the source timestamp has changed.
+        key = hashlib.sha256(script.read_bytes())
+        for path in [output_dir/'field_native.inc', SOURCE/'src/field_pages.c',
+                     *sorted((SOURCE/'src').glob('*.h')), vcvars]:
+            key.update(hashlib.sha256(path.read_bytes()).digest())
+        stamp = field_obj.with_suffix('.sha256')
+        def signature():
+            return key.hexdigest() + ' ' + hashlib.sha256(field_obj.read_bytes()).hexdigest()
+        if field_obj.exists() and stamp.exists() and stamp.read_text()==signature():
+            print('Reusing verified translation object.', flush=True)
+            return True
+        if not run('build-field-pages', ['cmd.exe', '/d', '/c', str(script)]):
+            return False
+        stamp.write_text(signature())
+        return True
     def rebuild_field():
         return (build_field() and
                 run('extract-field-art', [sys.executable, 'field_scene.py', str(apk), str(BUILD)]) and
@@ -147,14 +173,31 @@ def main():
         inputs = [str(apk), str(output_dir / 'bs2-live-field.dll'), str(output_dir)]
         return all(run(test, [sys.executable, test+'.py', *inputs]) for test in tests)
 
+    def build_original():
+        # Keep the APK's original compressed payloads. The translated game
+        # asks for these by path and performs its own decompression.
+        with zipfile.ZipFile(apk) as archive, (output_dir/'program-assets.bin').open('wb') as pack:
+            files = [f for f in archive.infolist() if f.filename.startswith('assets/') and f.file_size]
+            pack.write(struct.pack('<I', len(files)))
+            for f in files:
+                path = f.filename[len('assets/'):].encode('utf-8')+b'\0'
+                pack.write(struct.pack('<II', len(path), f.file_size))
+                pack.write(path)
+                pack.write(archive.read(f))
+        return (compile_target('BS2-Original', ['src/original.c', 'src/live_field.c', 'src/platform.c',
+                                                'src/program.c', str(field_obj)]) and
+                run('test_original_window', [sys.executable, 'test_original_window.py', str(apk),
+                                              str(output_dir/'bs2-live-field.dll'), str(output_dir),
+                                              str(BUILD/'BS2-Original.exe')]))
+
     if args.verify_startup:
-        sources = ['src/live_field.c', 'src/platform.c', 'src/roster.c', str(field_obj), 'test_program.c']
+        sources = ['src/live_field.c', 'src/platform.c', 'src/program.c', 'src/roster.c', str(field_obj), 'test_program.c']
         ok = (build_field() and compile_target('bs2-live-field', sources, dll=True) and
-              test_runtime('test_program', 'test_rosters'))
+              test_runtime('test_program', 'test_rosters', 'test_boot', 'test_display') and build_original())
         return 0 if ok else 1
 
     def test_cpu():
-        return test_runtime('test_program', 'test_rosters', 'test_simulation', 'test_game')
+        return test_runtime('test_program', 'test_rosters', 'test_boot', 'test_simulation', 'test_game')
 
     def build_game():
         return (run('extract-batting-art', [sys.executable, 'extract_batting_art.py', str(apk), str(BUILD)]) and
@@ -210,7 +253,8 @@ def main():
         run('test-field-raster', [sys.executable, 'test_field_raster.py', str(apk),
                                   str(BUILD / 'bs2-live-field.dll'), str(BUILD)])
         run('test-live-field', [sys.executable,'test_live_field.py',str(apk),str(BUILD / 'bs2-live-field.dll'),str(BUILD),'--sweep'])
-    if live and simulation and test_cpu() and occupied_fly and home_runs and walks and double_plays and ground and defense and build_game():
+    if (live and simulation and test_cpu() and test_runtime('test_display') and build_original()
+            and occupied_fly and home_runs and walks and double_plays and ground and defense and build_game()):
         test_controls()
         run('test-batter-game-viewer', [sys.executable, 'test_at_bat_viewer.py',
             str(BUILD / 'BS2-Pitch-Motion.exe'), '--game'])

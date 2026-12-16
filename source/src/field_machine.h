@@ -6,10 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { FIELD_MEMORY=0x1000000, FIELD_STACK=0xd00000, FIELD_RETURN=0xe00000 };
+enum { FIELD_MEMORY=0x1000000, PROGRAM_MEMORY=0x4000000,
+       FIELD_STACK=0xd00000, FIELD_RETURN=0xe00000 };
 typedef struct {
     uint32_t r[16],pc,failed,address,n,z,c,v,heap,ball;
     uint8_t *memory;
+    uint32_t capacity;
     const uint8_t *image;
     size_t image_size;
     const uint8_t *variants[24];
@@ -18,7 +20,7 @@ typedef struct {
 } Machine;
 static inline void fault(Machine *m, uint32_t pc){if(!m->failed)m->failed=pc?pc:1;}
 static inline int valid(Machine *m,uint32_t a,uint32_t bytes){
-    if(a>=4096 && a<FIELD_MEMORY && bytes<=FIELD_MEMORY-a)return 1;
+    if(a>=4096 && a<m->capacity && bytes<=m->capacity-a)return 1;
     if(!m->failed){m->address=a;fault(m,m->pc);}return 0;
 }
 static inline uint32_t read_mem(Machine *m,uint32_t a,unsigned n){

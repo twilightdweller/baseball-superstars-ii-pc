@@ -30,7 +30,8 @@ BS2LiveField *runtime_open(const void *image,size_t size,RuntimePlatform *platfo
     if(!f)return NULL;
     f->platform=platform;
     Machine *m=&f->machine;
-    m->memory=calloc(1,FIELD_MEMORY);
+    m->capacity=platform && platform->program?PROGRAM_MEMORY:FIELD_MEMORY;
+    m->memory=calloc(1,m->capacity);
     if(!m->memory){free(f);return NULL;}
     m->image=data;m->image_size=size;m->heap=little(data+4);m->ball=little(data+16);
     size_t pos=20;
@@ -58,7 +59,7 @@ void bs2_field_close(BS2LiveField *f){if(f){free(f->machine.memory);free(f);}}
 /* The only mutable allocation outside the struct is the translated address
    space. Variant and image pointers refer to immutable executable resources. */
 BS2LiveField *bs2_field_copy(const BS2LiveField *src){
-    if(!src)return NULL;
+    if(!src || src->platform)return NULL;
     BS2LiveField *copy=malloc(sizeof *copy);
     if(!copy)return NULL;
     *copy=*src;
@@ -86,18 +87,45 @@ static void append_sprite(BS2LiveField *f,uint32_t x,uint32_t y,uint32_t depth,
 }
 uint32_t runtime_alloc(Machine *m,uint32_t bytes){
     uint32_t size=bytes?(bytes+7)&~7u:8;
-    if(size<bytes || m->heap>0xc00000 || size>0xc00000-m->heap){
+    /* Keep the stack and return sentinel outside the heap. A full program
+       has a second allocation region for the touch interface and scenes. */
+    if(m->capacity>FIELD_MEMORY && m->heap<FIELD_MEMORY &&
+       (m->heap>=0xc00000 || size>=0xc00000-m->heap))m->heap=FIELD_MEMORY;
+    uint32_t end=m->heap>=FIELD_MEMORY?m->capacity:0xc00000;
+    if(size<bytes || m->heap>end || size>end-m->heap){
         fault(m,m->pc);return 0;
     }
     uint32_t ptr=m->heap;
     m->heap+=size;
     return ptr;
 }
+/* Soft-float EABI arguments are passed as little-endian register pairs. */
+static float as_float(uint32_t bits){
+    float v;memcpy(&v,&bits,sizeof v);return v;
+}
+static uint32_t float_bits(float v){
+    uint32_t bits;memcpy(&bits,&v,sizeof bits);return bits;
+}
+static double as_double(const uint32_t *words){
+    double v;memcpy(&v,words,sizeof v);return v;
+}
+static uint32_t truncate_integer(double v){
+    if(v!=v)return 0;
+    if(v>=2147483648.0)return INT32_MAX;
+    if(v<=-2147483648.0)return (uint32_t)INT32_MIN;
+    return (uint32_t)(int32_t)v;
+}
 static int service(BS2LiveField *f){
     Machine *m=&f->machine;
     uint32_t *r=m->r,a=r[0],b=r[1],n=r[2],pc=m->pc;
-    if(f->platform && runtime_service(m,f->platform)){
-        m->pc=r[14]&~1u;return 1;
+    if(f->platform){
+        if(runtime_service(m,f->platform)){
+            m->pc=r[14]&~1u;return 1;
+        }
+        /* A full boot owns its objects and its allocator. Exclude every
+           field fixture override, including the skipped statistics calls. */
+        if(f->platform->program && pc<0x1baef8 && pc!=0x7764c &&
+           pc!=0x77784 && pc!=0x77850)return 0;
     }
     if(bs2_field_skipped(pc)){
         if(pc==0xc60b0 || pc==0xc6394 || pc==0xc38f0)r[0]=0;
@@ -133,8 +161,6 @@ static int service(BS2LiveField *f){
         }
         append_sprite(f,b,n,r[3],sheet,frame,W(r[13]+8),W(r[13]+12));break;
     }
-    case 0x172fbc: /* ARM vtable thunk adjusts the CBBEvt subobject. */
-        r[0]-=96;m->pc=0x172fd0;return 1;
     case 0xc897c:{
         int dst=object_index(a),src=object_index(b);
         if(dst>=0 && src>=0)f->id[dst]=f->id[src];
@@ -156,6 +182,18 @@ static int service(BS2LiveField *f){
     case 0x1bafa4:r[0]=b?a/b:0;r[1]=b?a%b:a;break;
     case 0x1bafbc:r[0]=quotient(a,b);break;
     case 0x1bb098:r[0]=quotient(a,b);r[1]=a-r[0]*b;break;
+    case 0x1bb0c0:case 0x1bb390:case 0x1bb3b8:{
+        double result=pc==0x1bb0c0?as_double(r)+as_double(r+2):
+                      pc==0x1bb390?(double)(int32_t)a:(double)as_float(a);
+        memcpy(r,&result,sizeof result);break;
+    }
+    case 0x1bb46c:r[0]=truncate_integer(as_double(r));break;
+    case 0x1bb66c:r[0]=float_bits((float)(int32_t)a);break;
+    case 0x1bb718:r[0]=float_bits(as_float(a)*as_float(b));break;
+    case 0x1bb8b0:r[0]=float_bits(as_float(a)/as_float(b));break;
+    case 0x1bbab8:r[0]=as_float(a)<as_float(b);break;
+    case 0x1bbaf4:r[0]=as_float(a)>as_float(b);break;
+    case 0x1bbb08:r[0]=truncate_integer(as_float(a));break;
     case 0x1bbb78:{
         int64_t x=(int64_t)(((uint64_t)b<<32)|a),y=(int64_t)(((uint64_t)r[3]<<32)|r[2]);
         int64_t q=!y?0:x==INT64_MIN && y==-1?INT64_MIN:x/y;
@@ -181,8 +219,13 @@ Machine *runtime_machine(BS2LiveField *f){return &f->machine;}
 uint32_t runtime_enter(BS2LiveField *f,uint32_t pc,uint32_t stop,uint32_t a,uint32_t b,uint32_t c){
     Machine *m=&f->machine;
     m->pc=pc;m->r[0]=a;m->r[1]=b;m->r[2]=c;m->r[13]=FIELD_STACK;m->r[14]=FIELD_RETURN+1;
+    return runtime_resume(f,stop);
+}
+uint32_t runtime_resume(BS2LiveField *f,uint32_t stop){
+    Machine *m=&f->machine;
+    unsigned limit=m->pc==0x1876b8?90000000:6000000;
     for(unsigned i=0;!m->failed && m->pc!=stop;++i){
-        if(i==6000000 || m->pc==FIELD_RETURN){fault(m,m->pc);break;}
+        if(i==limit || m->pc==FIELD_RETURN){fault(m,m->pc);break;}
         if(!service(f))bs2_field_dispatch(m);
     }
     return m->r[0];

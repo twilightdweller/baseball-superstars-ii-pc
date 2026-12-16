@@ -41,6 +41,21 @@ def trace_next_service(arm):
     print('ARM only: missing phone property reached the platform clock request.')
 
 
+def projected_memory(image, before, after):
+    expected = initial_image(image)
+    # Project only changes onto the Windows image, which omits ARM instructions.
+    for page in range(0, MEMORY, 4096):
+        if before[page:page+4096]==after[page:page+4096]:
+            continue
+        if expected[page:page+4096]==before[page:page+4096]:
+            expected[page:page+4096] = after[page:page+4096]
+            continue
+        for i in range(page, page+4096):
+            if before[i]!=after[i]:
+                expected[i] = after[i]
+    return expected
+
+
 def compare(program, dll, image, width, height):
     arm = ArmReference(BytesIO(program))
     cpu = arm.cpu
@@ -48,16 +63,10 @@ def compare(program, dll, image, width, height):
     before = cpu.mem_read(0, MEMORY)
     arm.call(0x1860a8, 0, 0, width, height, until=0x134194)
     after = cpu.mem_read(0, MEMORY)
-    expected = initial_image(image)
-    # Project only changes onto the Windows image, which omits ARM instructions.
-    changed = 0
-    for page in range(0, MEMORY, 4096):
-        if before[page:page+4096]==after[page:page+4096]:
-            continue
-        for i in range(page, page+4096):
-            if before[i]!=after[i]:
-                expected[i] = after[i]
-                changed += 1
+    expected = projected_memory(image, before, after)
+    changed = sum(a!=b for start in range(0, MEMORY, 4096)
+                  if before[start:start+4096]!=after[start:start+4096]
+                  for a,b in zip(before[start:start+4096], after[start:start+4096]))
     expected_regs = [cpu.reg_read(r) for r in (*range(UC_ARM_REG_R0, UC_ARM_REG_R0+13),
                                               UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)]
     regs = (C.c_uint32*16)()

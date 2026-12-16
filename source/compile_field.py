@@ -26,40 +26,24 @@ SKIPS = {0xab6cc, 0xab59c, 0xb02e4, 0x12d48c, 0x88690, 0x880f0, 0xc6448,
          0xc3930, 0xc391c, 0xc44ec, 0xc6888, 0x1660e4, 0x165154, 0xd2050,
          0x165178, 0xc60b0, 0xc6394, 0xc38f0, 0x8842c, 0x17db48, 0x1b1324,
          0x1b12f4, 0x17dba4, 0x16b924}
-HOST = SKIPS | {0xd8ea0, 0x189b18, 0x18d2a4, 0x18d2ac, 0x7764c,
-                0x77850, 0x189af8, 0x18d294, 0xbc5bc, 0xbc574, 0xbc434, 0xbc5a8}
-PLATFORM = {0x77784, 0x777cc, 0x778e0, 0x77990, 0x87df8, 0x87e90,
-            0x8f348, 0x189978, 0x189b8c, 0x18b72c}
+# Cut fall-through at the exact boundaries used by the CPU, app and roster
+# comparisons. A return or a taken branch already yields to the dispatcher.
+BOUNDARIES = {0xecaf8, 0x1832bc, 0x1832d6, 0x1832ee, 0x134194, 0x134250,
+              0x134288, 0x1342b0, 0x134356, 0x13451a, 0x134534, 0x13453a,
+              0x1345e0, 0x1346cc, 0x134700, 0x1832f4, 0x183452}
 
-# ARM arithmetic is provided by the native runtime. The field selector keeps
-# its original ranges. Additional modules follow direct calls from named roots
-# without treating every adjacent function as part of the module.
-ARITHMETIC = {0x1baef8, 0x1bafa4, 0x1bafbc, 0x1bb098, 0x1bbb78, 0x1bbb64}
 
-# A range can start inside a function. Stop at the indicated return to the
-# enclosing loop. CSimulation::Simulate chooses the pitch at 0xecb1e, takes
-# both branches through the original code and loops to 0xecaf8.
-MODULES = {
-    'cpu_turn': {
-        'roots': (0xc84d4, 0xd7f64, 0xcc67c, 0xd7ed4),
-        'blocks': {0xecb1e: 0xecb48},
-        'exits': {0xecaf8},
-    },
-    'rosters': {
-        'roots': (0x181d84, 0x17ee70),
-        # Fresh options, then the three calls to LoadDataFromRes. Stop
-        # before the Korea team adjustment and saved-data conversion.
-        'blocks': {0x1832bc: 0x1832d6, 0x1832d6: 0x1832ee},
-        'exits': {0x1832ee},
-    },
-    'startup': {
-        # NativeInitWithBufferSize, then the virtual OnEvent / PreEventProc
-        # calls for event 0xa000. Event 2 is outside this startup path.
-        'roots': (0x1860a8, 0x18d264),
-        'blocks': {0x133a7c: 0x133aa6},
-        'exits': {0x133ae6},
-    },
-}
+def thunk(data,pc,funcs):
+    """Decode the ARM vtable adapters in this build, including hidden sret."""
+    load,add,sub,bx,offset=struct.unpack_from('<5I',data,pc)
+    reg=(sub>>12)&15
+    target=(pc+12+offset)&0xffffffff
+    if ((load,add,bx)!=(0xe59fc008,0xe08fc00c,0xe12fff1c) or reg not in (0,1)
+            or (sub&0xffffff00)!=(0xe2400000|(reg<<16)|(reg<<12))
+            or not target&1 or (target&~1) not in funcs):
+        raise ValueError(f'Unrecognized ARM adapter at {pc:#x}')
+    return f'r[12]={target}u;r[{reg}]-={sub&255}u;J(r[12]);'
+
 
 def read16(data, pos):
     return struct.unpack_from('<H', data, pos)[0]
@@ -218,11 +202,16 @@ def generate(archive, directory, startup_only=False):
     all_functions=set()
     classes=defaultdict(set)
     funcs={}
+    adapters=set()
+    names={}
     for sym in elf.get_section_by_name('.symtab').iter_symbols():
         a=sym['st_value']&~1
         if sym.name in ('$t','$a','$d'):types[a]=sym.name[1:]
         if sym['st_info']['type']=='STT_FUNC' and sym['st_size'] and base<=a<end:
             all_functions.add(a)
+            names[a]=sym.name
+            if not sym['st_value']&1 and sym.name.startswith('_ZTh') and sym['st_size']==20:
+                adapters.add(a)
             # Group by the first length-prefixed name in a nested C++ symbol.
             match=re.match(r'_ZNK?(\d+)(.*)',sym.name)
             if match:
@@ -230,84 +219,51 @@ def generate(archive, directory, startup_only=False):
         if sym['st_info']['type']=='STT_FUNC' and sym['st_size'] and sym['st_value']&1:
             funcs[a]=max(funcs.get(a,0),sym['st_size'])
     regions=sorted(types)
-    starts=sorted(funcs)
     def region(pc):return types[regions[bisect_right(regions,pc)-1]]
-    work={a for a in starts if 0x95000<=a<0xbc600 or 0xbcb00<=a<0xbdff0 or
-          0xc0000<=a<0xc39b0 or 0xc8000<=a<0xc9700}
-    # GsSqrt passes GsSquareFn and GsSquareDiff to the Newton solver as
-    # function pointers, so the direct branch walk cannot discover them.
-    work.update((0x801fc,0x80204))
-    work.update((0x7ca90,0x1b2790,0x1b116c,0x1b11b8,0x1b1368,
-                 0x163c0c,0x16bc54,0x164264,0xcc67c,0xd7f64,0xd7ed4,0xec2ec,0xd8230,0x188908,0x17f204))
-    # Include event callbacks and the ARM-to-Thumb vtable thunks for DoEvent.
-    for sym in elf.get_section_by_name('.dynsym').iter_symbols():
-        if any(n in sym.name for n in ('CBBMovable','CBBEvt','CBBState','CBBGEntry','CBBGFlowMgr','DoEvent','EndOfDefense','JudgeDefense','CBBGRuleEngine','CBBGPlayData')):
-            if sym['st_value']&1 and ('CBBG' in sym.name or 'CCL' in sym.name or 'CBB' in sym.name):
-                work.add(sym['st_value']&~1)
     pages=defaultdict(dict)
-    seen=set()
-    report={}
-    def translate(name, roots, blocks, exits, *, field=False):
-        added=set()
-        pending=set(roots) | set(blocks)
-        while pending:
-            a=pending.pop()
-            if a in seen or a in HOST or a in exits:continue
-            if name!='rosters' and a==0x17ee70:continue  # Fixed matchup supplies GetOption.
-            if not field and (a in ARITHMETIC or a in PLATFORM):continue
-            if a not in funcs and a not in blocks:
-                if field:continue
-                raise ValueError(f'{name}: unresolved direct destination {a:#x}')
-            seen.add(a)
-            added.add(a)
-            pc=a
-            stop=blocks[a] if a in blocks else a+funcs[a]
-            while pc<stop:
-                if region(pc)!='t':
-                    pc+=2
-                    continue
-                h=read16(data,pc)
-                target=branch(data,pc)
-                if field:
-                    if target in funcs and (target<0xdd000 or 0x163000<=target<0x179000):
-                        pending.add(target)
-                elif target is not None and not a<=target<stop:
-                    pending.add(target)
-                line=emit(data,pc)
-                if not field and line.startswith('fault('):
-                    raise ValueError(f'{name}: unsupported instruction {h:#x} at {pc:#x}')
-                pages[pc>>8][pc]=line
-                pc+=4 if h>>11==0x1e else 2
-        report[name]={'functions_added':len((added & all_functions)-blocks.keys()),
-                      'blocks_added':len(added & blocks.keys()),
-                      'entries':[hex(a) for a in sorted(added)]}
-
-    if not startup_only:
-        translate('field',work,{},set(),field=True)
-    for name, module in MODULES.items():
-        if startup_only and name not in ('rosters','startup'):continue
-        translate(name,**module)
-    partial={a for mod in MODULES.values() for a in mod['blocks']}
-    translated=(seen & all_functions)-partial
+    # Translate each distinct Thumb function, including virtual methods and
+    # address-taken callbacks that no direct call graph can discover.
+    for start,size in sorted(funcs.items()):
+        pc=start
+        while pc<start+size:
+            mode=region(pc)
+            if mode=='d':
+                pc+=2
+                continue
+            if mode!='t':raise ValueError(f'Non-Thumb code at {pc:#x}')
+            h=read16(data,pc)
+            line=emit(data,pc)
+            if line.startswith('fault('):
+                raise ValueError(f'Unsupported instruction {h:#x} at {pc:#x}')
+            if h>>11==0x1e and read16(data,pc+2)>>11 not in (0x1d,0x1f):
+                raise ValueError(f'Invalid long branch at {pc:#x}')
+            pages[pc>>8][pc]=line
+            pc+=4 if h>>11==0x1e else 2
+    for a in adapters:
+        pages[a>>8][a]=thunk(data,a,funcs)
+    translated=set(funcs)|adapters
+    report={name:{'functions_added':len(group),'blocks_added':0,
+                  'entries':[hex(a) for a in sorted(group)]}
+            for name,group in [('thumb',funcs),('arm_adapters',adapters)]}
     missing=[a for a in translated if a not in pages[a>>8]]
     if missing:raise ValueError(f'Function entry has no label: {missing[0]:#x}')
     inventory={'sized_text_functions':len(all_functions),
                'jni':entry_scope(elf,data,funcs,region,all_functions,translated),
                'translated_functions':len(translated),
-               'partial_blocks':len(seen & partial),
+               'partial_blocks':0,
+               'arm_runtime':{hex(a):names[a] for a in sorted(all_functions-translated)},
                'instruction_labels':sum(map(len,pages.values())),
                'skipped_callbacks':len(SKIPS),'modules':report,
                'classes':{k:{'translated':len(v & translated),'total':len(v)}
                           for k,v in sorted(classes.items())}}
     inventory['dex']=dex_inventory(archive.read('classes.dex'),inventory['jni']['roots'])
     (directory/'translation.json').write_text(json.dumps(inventory,indent=2)+'\n')
-    boundaries={stop for mod in MODULES.values() for stop in mod['blocks'].values()}
     with (directory/'field_native.inc').open('w') as f:
         for page,cases in sorted(pages.items()):
             print(f'static void page_{page:x}(Machine *m){{uint32_t *r=m->r,t;(void)t;(void)r; switch(m->pc){{',file=f)
             prev=None
             for pc,line in sorted(cases.items()):
-                if prev is not None and (prev!=pc or pc in boundaries): print(f'J({prev}u);',file=f)
+                if prev is not None and (prev!=pc or pc in BOUNDARIES): print(f'J({prev}u);',file=f)
                 print(f'case {pc}u:{line}',file=f)
                 prev=pc+(4 if read16(data,pc)>>11==0x1e else 2)
             print(f'J({prev}u);default:fault(m,m->pc);}}}}',file=f)
@@ -322,7 +278,8 @@ def generate(archive, directory, startup_only=False):
     write_image(directory/'program-data.bin',b'RTM1',
                 program_data(fresh,elf,regions,types,base,end),fresh.heap)
     if startup_only:
-        print(f"{len(translated)} startup and roster functions, {inventory['partial_blocks']} partial blocks")
+        print(f"{len(funcs)} Thumb functions, {len(adapters)} ARM adapters, "
+              f"{inventory['instruction_labels']} native labels")
         return
     m=machine(archive)
     setup_scene(m,archive)

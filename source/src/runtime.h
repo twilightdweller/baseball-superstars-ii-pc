@@ -16,9 +16,12 @@ typedef struct {
 typedef struct {
     const RuntimeResource *files;
     unsigned count, locale, loads;
+    struct BS2Program *program;
 } RuntimePlatform;
 BS2LiveField *runtime_open(const void *image,size_t size,RuntimePlatform *platform);
 int runtime_service(Machine *m,RuntimePlatform *platform);
+int program_service(Machine *m,RuntimePlatform *platform);
+uint32_t runtime_resume(BS2LiveField *context,uint32_t stop);
 int runtime_start(BS2LiveField *context,uint32_t width,uint32_t height);
 uint32_t runtime_alloc(Machine *m,uint32_t bytes);
 Machine *runtime_machine(BS2LiveField *context);

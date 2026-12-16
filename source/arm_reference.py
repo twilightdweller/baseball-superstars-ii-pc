@@ -10,9 +10,12 @@ class ArmReference:
     regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
     stack, stop = 0xd00000, 0xe00000
 
-    def __init__(self, stream):
+    def __init__(self, stream, *, original_heap=False):
         self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         self.cpu.mem_map(0, 0x1000000)
+        self.original_heap = original_heap
+        if original_heap:
+            self.cpu.mem_map(0x1000000, 0x3000000)
         elf = ELFFile(stream)
         for seg in elf.iter_segments():
             if seg['p_type'] == 'PT_LOAD':
@@ -34,7 +37,14 @@ class ArmReference:
         self.heap = 0x800000
         self.blocks = {}
         self.free = {}
-        for pc in (0x189b18, 0x18d2a4, 0x18d2ac, 0x7764c, 0x77850, 0x189af8, 0x18d294):
+        # Isolated fixtures supply new/delete. Full startup sets up the
+        # actual Gcx heap, so only the libc byte operations are shared.
+        memory = (0x7764c, 0x77850)
+        if original_heap:
+            memory += (0x776dc, 0x7791c)  # libc malloc and free
+        else:
+            memory += (0x189b18, 0x18d2a4, 0x18d2ac, 0x189af8, 0x18d294)
+        for pc in memory:
             self.hook(pc, self._memory)
 
     def hook(self, pc, callback):
@@ -52,7 +62,7 @@ class ArmReference:
             cpu.mem_write(a, bytes(cpu.mem_read(b, n)))
         elif pc == 0x77850:
             cpu.mem_write(a, bytes([b & 255]) * n)
-        elif pc in (0x189af8, 0x18d294):
+        elif pc in (0x189af8, 0x18d294, 0x7791c):
             if a:
                 self.free.setdefault(self.blocks.pop(a), []).append(a)
         else:
@@ -60,9 +70,11 @@ class ArmReference:
             if self.free.get(size):
                 address = self.free[size].pop()
             else:
+                if self.original_heap and self.heap < 0x1000000 and self.heap+size >= 0xc00000:
+                    self.heap = 0x1000000
                 address = self.heap
                 self.heap += size
-                if self.heap >= 0xc00000:
+                if self.heap > (0x4000000 if self.original_heap else 0xc00000):
                     raise MemoryError('ARM fixture heap exhausted')
             self.blocks[address] = size
             if pc == 0x189b18:
@@ -70,7 +82,7 @@ class ArmReference:
             cpu.reg_write(self.regs[0], address)
         cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
-    def call(self, address, *args, until=None):
+    def call(self, address, *args, until=None, limit=60000000):
         for r, value in zip(self.regs, args):
             self.cpu.reg_write(r, value & 0xffffffff)
         for i, value in enumerate(args[4:]):
@@ -79,7 +91,7 @@ class ArmReference:
         self.cpu.reg_write(UC_ARM_REG_LR, self.stop+1)
         until = self.stop if until is None else until
         try:
-            self.cpu.emu_start(address | 1, until, count=60000000)
+            self.cpu.emu_start(address | 1, until, count=limit)
             if self.cpu.reg_read(UC_ARM_REG_PC) != until:
                 raise RuntimeError('instruction limit reached')
         except Exception as exc:
