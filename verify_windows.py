@@ -1,7 +1,7 @@
 """Build the unchanged recovered C code and run the checkpoint tests on Windows.
 
 Usage: python verify_windows.py [--apk PATH]
-Requires VS C++ Build Tools, Windows SDK, pyelftools, unicorn and Pillow.
+Requires VS C++ Build Tools, Windows SDK, pyelftools, unicorn, Pillow and FFmpeg.
 The build extracts the viewer artwork from the APK. Verification also uses its original ARM library.
 """
 import argparse
@@ -79,11 +79,14 @@ def main():
             resource_file = output_dir/'original.rc'
             resource_file.write_text(
                 f'101 RCDATA "{(output_dir/"program-data.bin").as_posix()}"\n'
-                f'102 RCDATA "{(output_dir/"program-assets.bin").as_posix()}"\n', encoding='utf-16')
+                f'102 RCDATA "{(output_dir/"program-assets.bin").as_posix()}"\n'
+                f'103 RCDATA "{(output_dir/"program-audio.bin").as_posix()}"\n', encoding='utf-16')
             resource = output_dir/'original.res'
             compile_resources = subprocess.list2cmdline(
                 ['rc.exe','/nologo','/fo',str(resource),str(resource_file)])+'\nif errorlevel 1 exit /b 1\n'
-            command += [str(resource),'/link','gdi32.lib','user32.lib','/SUBSYSTEM:WINDOWS']
+            command += [str(resource),'/link','gdi32.lib','user32.lib','xaudio2.lib','ole32.lib','/SUBSYSTEM:WINDOWS']
+        elif name=='test_audio':
+            command += ['/link','xaudio2.lib','ole32.lib']
         elif gui:
             resource_file = BUILD / 'batting-art.rc'
             bitmap_names = ['batting-view-1.bmp', 'batting-view-2.bmp', 'pitch-ball.bmp', 'swing-1.bmp', 'swing-2.bmp']
@@ -184,7 +187,11 @@ def main():
                 pack.write(struct.pack('<II', len(path), f.file_size))
                 pack.write(path)
                 pack.write(archive.read(f))
-        return (compile_target('BS2-Original', ['src/original.c', 'src/live_field.c', 'src/platform.c',
+        sounds = str(output_dir/'program-audio.bin')
+        return (run('pack_audio', [sys.executable, 'pack_audio.py', str(apk), sounds]) and
+                compile_target('test_audio', ['test_audio.c', 'src/audio.c']) and
+                run('test_audio', [str(output_dir/'test_audio.exe'), sounds]) and
+                compile_target('BS2-Original', ['src/original.c', 'src/audio.c', 'src/live_field.c', 'src/platform.c',
                                                 'src/program.c', str(field_obj)]) and
                 run('test_original_window', [sys.executable, 'test_original_window.py', str(apk),
                                               str(output_dir/'bs2-live-field.dll'), str(output_dir),

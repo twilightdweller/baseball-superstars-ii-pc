@@ -12,12 +12,16 @@ typedef struct {
 } BS2Save;
 typedef struct { BS2Save files[BS2_SAVE_FILES]; } BS2Profile;
 typedef struct BS2Program BS2Program;
+/* The callback runs on the caller's thread. BS2_SOUND_STOP ends both channels. */
+enum { BS2_SOUND_STOP=-1 };
+typedef void (*BS2Sound)(void *user,int id,unsigned volume,unsigned loop);
 
 /* The image and raw APK asset buffers must remain valid for this session. */
 BS2Program *bs2_program_open(const void *image,size_t size,const RuntimeResource *files,
                              unsigned count,unsigned locale,uint64_t milliseconds,
                              const BS2Profile *initial);
 void bs2_program_close(BS2Program *program);
+void bs2_program_set_sound(BS2Program *program,BS2Sound sound,void *user);
 int bs2_program_start(BS2Program *program,unsigned width,unsigned height);
 /* Copy the game's RGB565 upload before OpenGL presentation. */
 int bs2_program_render(BS2Program *program,uint64_t milliseconds,uint16_t *pixels,size_t count);

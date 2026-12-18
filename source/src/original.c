@@ -5,9 +5,10 @@
 #include <windowsx.h>
 #include <stdio.h>
 #include "program.h"
+#include "audio.h"
 
 enum { WIDTH=480, HEIGHT=320, QUEUE=64 };
-static const wchar_t title[]=L"Baseball Superstars II | Original game | F5 restart | Esc exit";
+static const wchar_t title[]=L"Baseball Superstars II";
 typedef struct { unsigned event,x,y; } Touch;
 static struct {
     BS2Program *game;
@@ -16,7 +17,14 @@ static struct {
     RuntimeResource *files;
     unsigned count,head,queued;
     Touch input[QUEUE];
-    uint16_t pixels[WIDTH*HEIGHT];
+    uint16_t pixels[WIDTH*HEIGHT],upload[WIDTH*HEIGHT];
+    unsigned blank;
+    int visible;
+    HDC buffer;
+    HBITMAP bitmap;
+    int width,height;
+    Audio audio;
+    int muted,com;
     uint64_t clock;
     unsigned delay;
     int stopped;
@@ -35,6 +43,8 @@ static uint32_t u32(const uint8_t *src){
 static int load(void){
     DWORD size=0;
     app.image=resource(101,&app.image_size);
+    const uint8_t *sounds=resource(103,&size);
+    if(!audio_load(&app.audio,sounds,size))return 0;
     const uint8_t *src=resource(102,&size);
     if(!app.image || !src || size<4)return 0;
     app.count=u32(src);src+=4;size-=4;
@@ -51,6 +61,13 @@ static int load(void){
     }
     return size==0;
 }
+static void caption(HWND window){
+    const wchar_t *status=!app.audio.master || app.audio.failed?L"Audio unavailable":
+                          app.muted?L"Muted (M to unmute)":L"M mute";
+    wchar_t text[128];
+    swprintf_s(text,128,L"%ls | %ls | F5 restart | Esc exit",title,status);
+    SetWindowTextW(window,text);
+}
 static RECT viewport(HWND window){
     RECT rect;
     GetClientRect(window,&rect);
@@ -61,10 +78,28 @@ static RECT viewport(HWND window){
     rect.right=rect.left+w;rect.bottom=rect.top+h;
     return rect;
 }
+static void release_buffer(void){
+    if(app.buffer)DeleteDC(app.buffer);
+    if(app.bitmap)DeleteObject(app.bitmap);
+    app.buffer=NULL;app.bitmap=NULL;
+}
 static void paint(HWND window,HDC dc){
     RECT full,box=viewport(window);
     GetClientRect(window,&full);
-    FillRect(dc,&full,(HBRUSH)GetStockObject(BLACK_BRUSH));
+    int w=full.right,h=full.bottom;
+    if(w<=0 || h<=0)return;
+    if(!app.buffer || app.width!=w || app.height!=h){
+        release_buffer();
+        app.buffer=CreateCompatibleDC(dc);
+        app.bitmap=CreateCompatibleBitmap(dc,w,h);
+        if(!app.buffer || !app.bitmap || !SelectObject(app.buffer,app.bitmap)){
+            release_buffer();return;
+        }
+        app.width=w;app.height=h;
+        SetStretchBltMode(app.buffer,COLORONCOLOR);
+    }
+    /* Draw the margins offscreen. Never clear the live client between frames. */
+    FillRect(app.buffer,&full,(HBRUSH)GetStockObject(BLACK_BRUSH));
     struct {BITMAPINFOHEADER header;DWORD masks[3];} info={0};
     info.header.biSize=sizeof info.header;
     info.header.biWidth=WIDTH;
@@ -73,12 +108,13 @@ static void paint(HWND window,HDC dc){
     info.header.biBitCount=16;
     info.header.biCompression=BI_BITFIELDS;
     info.masks[0]=0xf800;info.masks[1]=0x07e0;info.masks[2]=0x001f;
-    SetStretchBltMode(dc,COLORONCOLOR);
-    StretchDIBits(dc,box.left,box.top,box.right-box.left,box.bottom-box.top,
-                  0,0,WIDTH,HEIGHT,app.pixels,(const BITMAPINFO *)&info,DIB_RGB_COLORS,SRCCOPY);
+    int rows=StretchDIBits(app.buffer,box.left,box.top,box.right-box.left,box.bottom-box.top,
+                           0,0,WIDTH,HEIGHT,app.pixels,(const BITMAPINFO *)&info,DIB_RGB_COLORS,SRCCOPY);
+    if(rows && rows!=-1)BitBlt(dc,0,0,w,h,app.buffer,0,0,SRCCOPY);
 }
 static void stop(HWND window){
     app.stopped=1;
+    audio_play(&app.audio,BS2_SOUND_STOP,0,0);
     KillTimer(window,1);
     if(GetCapture()==window)ReleaseCapture();
     wchar_t message[160];
@@ -115,7 +151,16 @@ static int tick(void){
         app.head=(app.head+1)%QUEUE;app.queued--;
         if(bs2_program_touch(app.game,t.event,t.x,t.y))return 0;
     }
-    if(bs2_program_render(app.game,app.clock,app.pixels,WIDTH*HEIGHT))return 0;
+    if(bs2_program_render(app.game,app.clock,app.upload,WIDTH*HEIGHT))return 0;
+    /* Three loading transitions in Exhibition upload two blank frames.
+       Hold the last visible screen briefly, without skipping game ticks. */
+    unsigned j=0;
+    while(j<WIDTH*HEIGHT && !app.upload[j])j++;
+    if(j<WIDTH*HEIGHT){
+        app.visible=1;app.blank=0;
+        memcpy(app.pixels,app.upload,sizeof app.pixels);
+    }else if(app.visible && app.blank<2)app.blank++;
+    else memset(app.pixels,0,sizeof app.pixels);
     unsigned fps=program_speed(app.game);
     if(!fps || fps>1000)return 0;
     app.delay=1000/fps;
@@ -127,21 +172,23 @@ static void restart(HWND window){
     if(GetCapture()==window)ReleaseCapture();
     SetWindowTextW(window,L"Baseball Superstars II | Starting...");
     bs2_program_close(app.game);
+    audio_close(&app.audio);
+    if(app.com && audio_open(&app.audio))audio_mute(&app.audio,app.muted || IsIconic(window));
     app.queued=app.head=0;app.stopped=0;
+    app.blank=0;app.visible=0;
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     app.clock=(((uint64_t)ft.dwHighDateTime<<32)|ft.dwLowDateTime)/10000-11644473600000ULL;
     app.game=bs2_program_open(app.image,app.image_size,app.files,app.count,0,app.clock,NULL);
+    bs2_program_set_sound(app.game,audio_play,&app.audio);
     if(!app.game || bs2_program_start(app.game,WIDTH,HEIGHT)){stop(window);return;}
     /* Android owns the initial loading overlay. Execute its underlying
        frames without delaying the window on empty texture uploads. */
     for(int i=0;i<150;i++){
         if(!tick()){stop(window);return;}
-        unsigned j=0;
-        while(j<WIDTH*HEIGHT && !app.pixels[j])j++;
-        if(j<WIDTH*HEIGHT)break;
+        if(app.visible)break;
     }
-    SetWindowTextW(window,title);
+    caption(window);
     InvalidateRect(window,NULL,FALSE);
     if(!SetTimer(window,1,app.delay,NULL))stop(window);
 }
@@ -150,7 +197,9 @@ static LRESULT CALLBACK receive(HWND window,UINT msg,WPARAM key,LPARAM value){
     case WM_TIMER:{
         if(app.stopped || IsIconic(window))return 0;
         unsigned last=app.delay;
+        int failed=app.audio.failed;
         if(!tick()){stop(window);return 0;}
+        if(!failed && app.audio.failed)caption(window);
         if(app.delay!=last && !SetTimer(window,1,app.delay,NULL))stop(window);
         InvalidateRect(window,NULL,FALSE);
         return 0;
@@ -162,6 +211,14 @@ static LRESULT CALLBACK receive(HWND window,UINT msg,WPARAM key,LPARAM value){
     case WM_KEYDOWN:
         if(key==VK_ESCAPE)DestroyWindow(window);
         else if(key==VK_F5 && !(value&(1L<<30)))restart(window);
+        else if(key=='M' && !app.stopped && !(value&(1L<<30))){
+            app.muted=!app.muted;
+            audio_mute(&app.audio,app.muted || IsIconic(window));
+            caption(window);
+        }
+        return 0;
+    case WM_SIZE:
+        audio_mute(&app.audio,app.muted || key==SIZE_MINIMIZED);
         return 0;
     case WM_ERASEBKGND:return 1;
     case WM_PRINTCLIENT:paint(window,(HDC)key);return 0;
@@ -175,7 +232,8 @@ static LRESULT CALLBACK receive(HWND window,UINT msg,WPARAM key,LPARAM value){
     return DefWindowProcW(window,msg,key,value);
 }
 int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show){
-    (void)previous;(void)args;
+    (void)previous;
+    app.muted=!strcmp(args,"--mute");
     SetProcessDPIAware();
     WNDCLASSW wc={0};
     wc.style=CS_HREDRAW|CS_VREDRAW;
@@ -187,6 +245,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show){
     HWND window=CreateWindowW(wc.lpszClassName,title,WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,
         size.right-size.left,size.bottom-size.top,NULL,NULL,instance,NULL);
     if(!window){free(app.files);return 1;}
+    app.com=SUCCEEDED(CoInitializeEx(NULL,COINIT_MULTITHREADED));
     restart(window);
     ShowWindow(window,show);
     MSG message;
@@ -195,6 +254,9 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show){
         TranslateMessage(&message);DispatchMessageW(&message);
     }
     bs2_program_close(app.game);
+    audio_close(&app.audio);
+    if(app.com)CoUninitialize();
+    release_buffer();
     free(app.files);
     return status<0 || app.stopped?1:0;
 }

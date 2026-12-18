@@ -19,6 +19,8 @@ struct BS2Program {
     int resized,drawn;
     uint64_t ms;
     int started;
+    BS2Sound sound;
+    void *sound_user;
     uint8_t visited[PROGRAM_COVERAGE_SIZE];
 };
 
@@ -190,6 +192,10 @@ int program_service(Machine *m,RuntimePlatform *platform){
     switch(pc){
     case 0x776dc:r[0]=allocate(m,p,a);break;
     case 0x7791c:release(m,p,a);break;
+    /* The translated game has one execution thread. ARM C++ checks bit
+       zero before initializing a local static, e.g. ScreenZoomBlur's table. */
+    case 0x77838:r[0]=!(W(a)&1u);break;  /* __cxa_guard_acquire */
+    case 0x776c4:SW(a,1);break;          /* __cxa_guard_release */
     case 0x77718:r[0]=(uint32_t)strlen(string_at(m,a));break;
     case 0x77958:copy_string(m,a,string_at(m,b));break;
     case 0x776b8:copy_string(m,a+(uint32_t)strlen(string_at(m,a)),string_at(m,b));break;
@@ -237,8 +243,15 @@ int program_service(Machine *m,RuntimePlatform *platform){
     /* The original software renderer uploads a full RGB565 screen. Capture
        that buffer before texture filtering, scaling or Android composition. */
     case 0x187530:r[0]=0;break;  /* nearest texture filtering */
-    case 0x186b78:case 0x186ef4:case 0x186f38:case 0x18709c:case 0x187058:case 0x1870fc:
-        r[0]=0;break;  /* loading dialog, audio and Android event notifications */
+    case 0x187010:r[0]=0;break;  /* androidVibrator has no mouse equivalent */
+    case 0x18709c:
+        if(p->sound)p->sound(p->sound_user,(int)a,b,n);
+        r[0]=0;break;
+    case 0x187058:
+        if(p->sound)p->sound(p->sound_user,BS2_SOUND_STOP,0,0);
+        r[0]=0;break;
+    case 0x186b78:case 0x186ef4:case 0x186f38:case 0x1870fc:
+        r[0]=0;break;  /* loading dialog and Android event notifications */
     case 0x7794c:
         if(a!=1)fault(m,pc);
         else SW(b,1);
@@ -287,6 +300,9 @@ BS2Program *bs2_program_open(const void *image,size_t size,const RuntimeResource
     m->heap=HEAP;
     SW(0x1eb8e8,GUARD);SW(GUARD,0x13572468);
     return p;
+}
+void bs2_program_set_sound(BS2Program *p,BS2Sound sound,void *user){
+    if(p){p->sound=sound;p->sound_user=user;}
 }
 int bs2_program_start(BS2Program *p,unsigned width,unsigned height){
     if(!p || p->started || runtime_start(p->context,width,height))return -1;

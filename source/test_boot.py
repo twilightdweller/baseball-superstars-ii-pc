@@ -78,13 +78,14 @@ HOST = {
     0x77634, 0x776ac, 0x776b8, 0x776e8, 0x77718, 0x77730, 0x7776c, 0x77784,
     0x77790, 0x7779c, 0x777b4, 0x777c0, 0x777e4, 0x77808, 0x778d4, 0x778e0,
     0x77958, 0x77990, 0x186aa8, 0x187a44, 0x187ebc, 0x1880f8, 0x188574,
-    0x189978, 0x189b8c, 0x77844, 0x778c8, 0x77928,
+    0x189978, 0x189b8c, 0x77844, 0x778c8, 0x77928, 0x77838, 0x776c4,
 }
 
 
 def reference(apk, image, previous, milliseconds, locale, replay=None):
     """Run the original JNI call. Only replace the platform and libc boundary."""
-    arm = ArmReference(BytesIO(apk.read('lib/armeabi/libgameDSO.so')), original_heap=True)
+    arm = ArmReference(BytesIO(apk.read('lib/armeabi/libgameDSO.so')), original_heap=True,
+                       timeout_us=30_000_000 if replay else 0)
     cpu = arm.cpu
     before = cpu.mem_read(0, MEMORY)
     arm.heap = HEAP
@@ -130,6 +131,10 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
             v = -1
         elif pc==0x189b8c:
             pass  # log output
+        elif pc==0x77838:  # single-threaded ARM C++ local static guard
+            v = int(arm.word(a)&1==0)
+        elif pc==0x776c4:
+            arm.put(a, 1)
         elif pc==0x77784:
             cpu.mem_write(a, bytes(cpu.mem_read(b, n)))
         elif pc==0x77718:

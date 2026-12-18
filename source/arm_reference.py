@@ -10,8 +10,9 @@ class ArmReference:
     regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
     stack, stop = 0xd00000, 0xe00000
 
-    def __init__(self, stream, *, original_heap=False):
+    def __init__(self, stream, *, original_heap=False, timeout_us=0):
         self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        self.timeout_us = timeout_us
         self.cpu.mem_map(0, 0x1000000)
         self.original_heap = original_heap
         if original_heap:
@@ -91,9 +92,14 @@ class ArmReference:
         self.cpu.reg_write(UC_ARM_REG_LR, self.stop+1)
         until = self.stop if until is None else until
         try:
-            self.cpu.emu_start(address | 1, until, count=limit)
+            # Whole-frame comparisons use a watchdog instead of Unicorn's
+            # per-instruction counter. Always require the exact return address.
+            if self.timeout_us:
+                self.cpu.emu_start(address | 1, until, timeout=self.timeout_us)
+            else:
+                self.cpu.emu_start(address | 1, until, count=limit)
             if self.cpu.reg_read(UC_ARM_REG_PC) != until:
-                raise RuntimeError('instruction limit reached')
+                raise RuntimeError('call timed out' if self.timeout_us else 'instruction limit reached')
         except Exception as exc:
             raise RuntimeError(f'ARM {address:#x}, PC {self.cpu.reg_read(UC_ARM_REG_PC):#x}, '
                                f'LR {self.cpu.reg_read(UC_ARM_REG_LR):#x}') from exc

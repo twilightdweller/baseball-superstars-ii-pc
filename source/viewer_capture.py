@@ -20,12 +20,12 @@ gdi.DeleteDC.argtypes = [W.HDC]
 gdi.DeleteObject.argtypes = [W.HANDLE]
 
 
-def capture(hwnd):
-    width, height = 480, 320
+def capture(hwnd, width=480, height=320):
     outer, client = W.RECT(), W.RECT()
     assert ui.GetWindowRect(hwnd, C.byref(outer)) and ui.GetClientRect(hwnd, C.byref(client))
-    assert ui.SetWindowPos(hwnd, None, 0, 0, width + outer.right - outer.left - client.right,
-                           height + outer.bottom - outer.top - client.bottom, 0x16)
+    if (client.right, client.bottom)!=(width, height):
+        assert ui.SetWindowPos(hwnd, None, 0, 0, width + outer.right - outer.left - client.right,
+                               height + outer.bottom - outer.top - client.bottom, 0x16)
     assert ui.GetClientRect(hwnd, C.byref(client)) and (client.right, client.bottom) == (width, height)
     dc = gdi.CreateCompatibleDC(None)
     assert dc

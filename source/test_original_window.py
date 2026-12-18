@@ -8,7 +8,7 @@ import time
 import zipfile
 
 from test_boot import EPOCH_MS, load_dll, resources
-from test_display import INPUT, PIXELS, TAPS
+from test_display import PIXELS, TAPS, touches
 from viewer_capture import capture, ui
 
 ENUM = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
@@ -28,11 +28,13 @@ REGIONS = {
     309: ('stadium', (0,0,162,18)),
     343: ('super players', (0,0,189,18)),
     378: ('game info', (0,0,129,18)),
-    440: ('first inning', (118,5,145,16)),
+    # Frame 440 still shows the moving sky in the stadium flyover.
+    462: ('first inning', (118,5,145,16)),
 }
 
 
 def targets(apk_path, library, directory):
+    inputs = touches(TAPS)
     dll = load_dll(library)
     image = (directory/'program-data.bin').read_bytes()
     with zipfile.ZipFile(apk_path) as apk:
@@ -44,8 +46,8 @@ def targets(apk_path, library, directory):
         assert dll.bs2_program_start(program, 480, 320)==0
         pixels = (C.c_uint16*PIXELS)()
         for i in range(max(REGIONS)+1):
-            if i in INPUT:
-                assert dll.bs2_program_touch(program, *INPUT[i])==0
+            if i in inputs:
+                assert dll.bs2_program_touch(program, *inputs[i])==0
             assert dll.bs2_program_render(program, EPOCH_MS+i*55, pixels, PIXELS)==0
             if i in REGIONS:
                 x0,y0,x1,y1 = REGIONS[i][1]
@@ -76,7 +78,7 @@ def check(exe, expected):
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 0
-    process = subprocess.Popen([str(exe)], startupinfo=startup)
+    process = subprocess.Popen([str(exe),'--mute'], startupinfo=startup)
     try:
         deadline = time.monotonic()+20
         while not (hwnd := find(process)):
@@ -85,34 +87,66 @@ def check(exe, expected):
         assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
         capture(hwnd)  # Establish a 480 by 320 client.
 
+        def status():
+            assert process.poll() is None
+            text = C.create_unicode_buffer(200)
+            ui.GetWindowTextW(hwnd, text, len(text))
+            assert 'Stopped' not in text.value, text.value
+            return text.value
+
+        samples = 0
+        def observe(seconds):
+            nonlocal samples
+            until = time.monotonic()+seconds
+            while time.monotonic()<until:
+                assert capture(hwnd).getbbox(), ('Black client', samples, status())
+                samples += 1
+                time.sleep(.03)
+            status()
+
+        def tap(x, y):
+            ui.SendMessageW(hwnd, 0x201, 1, x | (y<<16))
+            ui.SendMessageW(hwnd, 0x202, 0, x | (y<<16))
+
         def wait_for(frame):
             name, box = REGIONS[frame]
             deadline = time.monotonic()+10
             while time.monotonic()<deadline:
-                assert process.poll() is None
-                title = C.create_unicode_buffer(200)
-                ui.GetWindowTextW(hwnd, title, len(title))
-                assert 'Stopped' not in title.value, title.value
+                status()
                 region = capture(hwnd).crop(box)
                 rgb565 = [((r>>3)<<11) | ((g>>2)<<5) | (b>>3) for r,g,b in region.getdata()]
                 if rgb565==expected[frame]:
                     print('Window matched', name, flush=True)
                     return
                 time.sleep(.08)
-            raise AssertionError(('Window did not reach', name, title.value))
+            raise AssertionError(('Window did not reach', name, status()))
 
+        wait_for(120)
+        title = status()
+        assert 'Muted' in title or 'Audio unavailable' in title, title
+        for w,h,x,y in ((680,320,100,0),(480,420,0,50),(960,640,0,0)):
+            bounds = capture(hwnd,w,h).getbbox()
+            assert bounds and bounds[0]>=x and bounds[1]>=y and bounds[2]<=w-x and bounds[3]<=h-y
+            assert bounds[2]-bounds[0]>=(w-2*x)*.9 and bounds[3]-bounds[1]>=(h-2*y)*.9
+        capture(hwnd)
+        # The main menu appears before its input handler becomes active.
         last = 104
         for frame in sorted(set(REGIONS) | {i for i in TAPS if i<max(REGIONS)}):
-            time.sleep((frame-last)*.065)
+            observe((frame-last)*.065)
             if frame in REGIONS:
                 wait_for(frame)
             if frame in TAPS:
-                x,y = TAPS[frame]
-                ui.SendMessageW(hwnd, 0x201, 1, x | (y<<16))
-                ui.SendMessageW(hwnd, 0x202, 0, x | (y<<16))
+                tap(*TAPS[frame])
             last = frame
+        for _ in range(12):
+            observe(.8)
+            tap(430,262)
+        observe(.5)
+        assert status()==title
+        print(f'{samples} visible window samples, resize and swing input passed.', flush=True)
         ui.SendMessageW(hwnd, 0x100, 0x74, 0)  # F5
         wait_for(120)
+        assert status()==title
         ui.SendMessageW(hwnd, 0x100, 0x1b, 0)
         assert process.wait(timeout=10)==0
         print('Mouse navigation, restart and exit passed.')
