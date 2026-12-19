@@ -1,0 +1,29 @@
+// Assets are packaged from the matching local APK by build_windows.py.
+1 ICON "game.ico"
+101 RCDATA "program-data.bin"
+102 RCDATA "program-assets.bin"
+103 RCDATA "program-audio.bin"
+
+1 VERSIONINFO
+ FILEFLAGSMASK 0x3FL
+ FILEFLAGS 0x2L
+ FILEOS 0x40004L
+ FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Baseball Superstars II\0"
+            VALUE "FileVersion", "Development build\0"
+            VALUE "InternalName", "BaseballSuperstarsII\0"
+            VALUE "OriginalFilename", "BaseballSuperstarsII.exe\0"
+            VALUE "ProductName", "Baseball Superstars II\0"
+            VALUE "ProductVersion", "Development build\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
