@@ -6,12 +6,17 @@
 #include <stdio.h>
 #include "program.h"
 #include "audio.h"
+#include "profile_store.h"
 
 enum { WIDTH=480, HEIGHT=320, QUEUE=64 };
 static const wchar_t title[]=L"Baseball Superstars II";
 typedef struct { unsigned event,x,y; } Touch;
 static struct {
     BS2Program *game;
+    ProfileStore *store;
+    BS2Profile pending;
+    uint64_t revision;
+    int recovered,save_error;
     const void *image;
     DWORD image_size;
     RuntimeResource *files;
@@ -64,8 +69,9 @@ static int load(void){
 static void caption(HWND window){
     const wchar_t *status=!app.audio.master || app.audio.failed?L"Audio unavailable":
                           app.muted?L"Muted (M to unmute)":L"M mute";
-    wchar_t text[128];
-    swprintf_s(text,128,L"%ls | %ls | F5 restart | Esc exit",title,status);
+    wchar_t text[160];
+    swprintf_s(text,160,L"%ls%ls | %ls | F5 restart | Esc exit",title,
+               app.recovered?L" | Recovered backup":L"",status);
     SetWindowTextW(window,text);
 }
 static RECT viewport(HWND window){
@@ -117,6 +123,10 @@ static void stop(HWND window){
     audio_play(&app.audio,BS2_SOUND_STOP,0,0);
     KillTimer(window,1);
     if(GetCapture()==window)ReleaseCapture();
+    if(app.save_error){
+        SetWindowTextW(window,L"BS2 | Save failed. Check disk space and permissions | R retry | Esc discard and exit");
+        return;
+    }
     wchar_t message[160];
     uint32_t address=0;
     unsigned pc=app.game?bs2_field_fault(program_context(app.game),&address):0;
@@ -145,6 +155,16 @@ static void queue(HWND window,unsigned event,int x,int y){
         app.queued++;
     }else stop(window);
 }
+static int checkpoint(void){
+    uint64_t revision=program_revision(app.game);
+    if(revision==app.revision)return 1;
+    int result=bs2_program_save(app.game,&app.pending);
+    if(result)return result>0; /* Defer until every output stream has closed. */
+    app.save_error=!bs2_store_commit(app.store,&app.pending);
+    if(app.save_error)return 0;
+    app.revision=revision;
+    return 1;
+}
 static int tick(void){
     if(app.queued){
         Touch t=app.input[app.head];
@@ -165,7 +185,7 @@ static int tick(void){
     if(!fps || fps>1000)return 0;
     app.delay=1000/fps;
     app.clock+=app.delay;
-    return 1;
+    return !app.visible || checkpoint();
 }
 static void restart(HWND window){
     KillTimer(window,1);
@@ -179,7 +199,8 @@ static void restart(HWND window){
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     app.clock=(((uint64_t)ft.dwHighDateTime<<32)|ft.dwLowDateTime)/10000-11644473600000ULL;
-    app.game=bs2_program_open(app.image,app.image_size,app.files,app.count,0,app.clock,NULL);
+    app.revision=0;
+    app.game=bs2_program_open(app.image,app.image_size,app.files,app.count,0,app.clock,bs2_store_current(app.store));
     bs2_program_set_sound(app.game,audio_play,&app.audio);
     if(!app.game || bs2_program_start(app.game,WIDTH,HEIGHT)){stop(window);return;}
     /* Android owns the initial loading overlay. Execute its underlying
@@ -199,6 +220,18 @@ static LRESULT CALLBACK receive(HWND window,UINT msg,WPARAM key,LPARAM value){
         unsigned last=app.delay;
         int failed=app.audio.failed;
         if(!tick()){stop(window);return 0;}
+        if(program_offline_request(app.game)){
+            /* The original registration screen waits for a service response.
+               Don't strand the player behind an invisible Android dialog. */
+            KillTimer(window,1);
+            app.stopped=1;
+            audio_play(&app.audio,BS2_SOUND_STOP,0,0);
+            MessageBoxW(window,L"This feature requires the original online service. "
+                        L"No data was sent. Select OK to return to the main menu.",
+                        title,MB_OK|MB_ICONINFORMATION);
+            restart(window);
+            return 0;
+        }
         if(!failed && app.audio.failed)caption(window);
         if(app.delay!=last && !SetTimer(window,1,app.delay,NULL))stop(window);
         InvalidateRect(window,NULL,FALSE);
@@ -210,7 +243,13 @@ static LRESULT CALLBACK receive(HWND window,UINT msg,WPARAM key,LPARAM value){
         return 0;
     case WM_KEYDOWN:
         if(key==VK_ESCAPE)DestroyWindow(window);
-        else if(key==VK_F5 && !(value&(1L<<30)))restart(window);
+        else if(key=='R' && app.save_error && checkpoint()){
+            app.stopped=0;
+            audio_mute(&app.audio,app.muted || IsIconic(window));
+            caption(window);
+            if(!SetTimer(window,1,app.delay,NULL))stop(window);
+        }
+        else if(key==VK_F5 && !app.save_error && !(value&(1L<<30)))restart(window);
         else if(key=='M' && !app.stopped && !(value&(1L<<30))){
             app.muted=!app.muted;
             audio_mute(&app.audio,app.muted || IsIconic(window));
@@ -240,11 +279,20 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show){
     wc.lpfnWndProc=receive;wc.hInstance=instance;wc.hCursor=LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
     wc.lpszClassName=L"BS2Original";
     if(!RegisterClassW(&wc) || !load()){free(app.files);return 1;}
+    int result=bs2_store_open(&app.store);
+    if(!app.store){
+        const wchar_t *message=result==STORE_BUSY?L"This profile is already open in another window.":
+            result==STORE_INVALID?L"No valid save remains. Back up the profile directory and restore a working copy.":
+            L"Cannot open the save directory. Check your Local AppData folder or BS2_PROFILE_DIR.";
+        MessageBoxW(NULL,message,title,MB_ICONERROR);
+        free(app.files);return 1;
+    }
+    app.recovered=result==STORE_RECOVERED;
     RECT size={0,0,WIDTH*2,HEIGHT*2};
     AdjustWindowRect(&size,WS_OVERLAPPEDWINDOW,FALSE);
     HWND window=CreateWindowW(wc.lpszClassName,title,WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,
         size.right-size.left,size.bottom-size.top,NULL,NULL,instance,NULL);
-    if(!window){free(app.files);return 1;}
+    if(!window){bs2_store_close(app.store);free(app.files);return 1;}
     app.com=SUCCEEDED(CoInitializeEx(NULL,COINIT_MULTITHREADED));
     restart(window);
     ShowWindow(window,show);
@@ -254,6 +302,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show){
         TranslateMessage(&message);DispatchMessageW(&message);
     }
     bs2_program_close(app.game);
+    bs2_store_close(app.store);
     audio_close(&app.audio);
     if(app.com)CoUninitialize();
     release_buffer();

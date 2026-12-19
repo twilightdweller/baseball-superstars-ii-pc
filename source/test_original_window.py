@@ -1,5 +1,7 @@
 """Exercise the actual Win32 mouse and display path in a private test window."""
 import ctypes as C
+import os
+import tempfile
 from ctypes import wintypes as W
 from pathlib import Path
 import subprocess
@@ -74,11 +76,16 @@ def find(process):
     return hits[0] if hits else None
 
 
-def check(exe, expected):
+def check(exe, expected, directory, resume=False):
+    if not resume:
+        # Force the first commit to fail without filling a real disk.
+        blocked = Path(directory)/'profile.tmp'
+        blocked.mkdir()
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 0
-    process = subprocess.Popen([str(exe),'--mute'], startupinfo=startup)
+    process = subprocess.Popen([str(exe),'--mute'], startupinfo=startup,
+                               env=dict(os.environ, BS2_PROFILE_DIR=str(directory)))
     try:
         deadline = time.monotonic()+20
         while not (hwnd := find(process)):
@@ -121,6 +128,29 @@ def check(exe, expected):
                 time.sleep(.08)
             raise AssertionError(('Window did not reach', name, status()))
 
+        if resume:
+            wait_for(150)  # Exhibition is still centered after process exit.
+            observe(1.5)
+            tap(239,110)
+            wait_for(173)
+            observe(.9)
+            tap(240,150)
+            wait_for(462)
+            observe(.5)
+            ui.SendMessageW(hwnd, 0x100, 0x1b, 0)
+            assert process.wait(timeout=10)==0
+            print('Exhibition resumed through Continue in a separate Windows process.')
+            return
+        deadline = time.monotonic()+10
+        while 'Save failed' not in status():
+            assert time.monotonic()<deadline, status()
+            time.sleep(.05)
+        ui.SendMessageW(hwnd, 0x100, 0x74, 0)  # F5 must not discard a pending save.
+        assert 'Save failed' in status() and not list(Path(directory).glob('profile-*.dat'))
+        blocked.rmdir()
+        ui.SendMessageW(hwnd, 0x100, ord('R'), 0)
+        assert 'Save failed' not in status() and (Path(directory)/'profile-0.dat').exists()
+        print('Save failure, restart protection and retry passed.', flush=True)
         wait_for(120)
         title = status()
         assert 'Muted' in title or 'Audio unavailable' in title, title
@@ -145,7 +175,7 @@ def check(exe, expected):
         assert status()==title
         print(f'{samples} visible window samples, resize and swing input passed.', flush=True)
         ui.SendMessageW(hwnd, 0x100, 0x74, 0)  # F5
-        wait_for(120)
+        wait_for(150)
         assert status()==title
         ui.SendMessageW(hwnd, 0x100, 0x1b, 0)
         assert process.wait(timeout=10)==0
@@ -157,4 +187,9 @@ def check(exe, expected):
 
 
 if __name__=='__main__':
-    check(Path(sys.argv[4]), targets(sys.argv[1], sys.argv[2], Path(sys.argv[3])))
+    directory = Path(sys.argv[3]).resolve()
+    expected = targets(sys.argv[1], sys.argv[2], directory)
+    with tempfile.TemporaryDirectory(dir=directory) as private:
+        check(Path(sys.argv[4]), expected, private)
+        assert any(b'game_nr.sav' in path.read_bytes() for path in Path(private).glob('profile-*.dat'))
+        check(Path(sys.argv[4]), expected, private, resume=True)

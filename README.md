@@ -2,14 +2,24 @@
 
 This project recompiles the Android edition of *Baseball Superstars II* for native 64-bit Windows. The goal is the full offline game, including modes, saves and progression.
 
-**Start from the original main menu.** [Checkpoint 36](source/CHECKPOINT-36.md) verifies a complete Exhibition inning through the next batter in the second. It adds music and effects, fixes two crashes on contact and removes black clears between frames. Build from your own APK and open `Play-Original-Menu.cmd`.
+**Start from the original main menu.** Build from your own APK and open `Play-Original-Menu.cmd`. [Checkpoint 37](source/CHECKPOINT-37.md) adds persistent Windows saves and verifies early progression in Season and both My League careers. [Checkpoint 36](source/CHECKPOINT-36.md) covers sound, display and the first Exhibition inning.
+
+Click a mode to center it, then click the highlighted name. In Season and My League, click the name box and use the game's on-screen keyboard. Repeated clicks on a letter group cycle through its letters. The bent arrow accepts the name. Click a highlighted choice again to confirm it.
+
+### Saves and controls
+
+**M** toggles sound, **F5** returns to the main menu with the last saved profile and **Esc** exits. The game decides when to save. You may restart at an earlier play or menu. To resume, select the same mode and role. In Exhibition choose **Continue**.
+
+Windows keeps two generations in `%LOCALAPPDATA%\BaseballSuperstarsII`. To back up your progress, close the game and copy both `profile-0.dat` and `profile-1.dat` if present. They contain one shared profile. A second window cannot write to the same profile. If saving fails, fix the disk or folder issue and press **R** to retry before exiting.
+
+### Starting a new Exhibition
 
 1. Click **Exhibition**, click the highlighted name again, then choose **New Game**.
 2. Select your team and the CPU team. Use the lower-right arrow for the stadium, super players and game information.
 3. Click the field to clear the introduction. Click the bat button at the lower right to swing.
 4. After the side changes, click a pitch type, then click a location on the enlarged plate to aim. Click the yellow ring as it fills to stop the pitching meter. Click the field again to dismiss the next batter's introduction.
 
-**M** toggles sound, **F5** restarts with a fresh profile and **Esc** exits. The window title reports an unavailable audio device or a stopped game. The original route is experimental. **Its saves last only for this session.** A full nine-inning Exhibition game still needs verification.
+The window title reports an unavailable audio device or a stopped game. A full nine-inning Exhibition game still needs verification.
 
 **Choose the separate batter game for a complete match.** Open `Play-Batter-Game.cmd` after a full build.
 
@@ -27,7 +37,9 @@ python verify_windows.py --verify-startup
 .\Play-Original-Menu.cmd
 ```
 
-For both executables and the complete test suite, use the following commands.
+For additional comparisons of saves, progression and mode unlocks, run `python verify_windows.py --verify-modes`. The tests use private, temporary profiles. See [checkpoint 37](source/CHECKPOINT-37.md) for longer replays.
+
+For both executables and the original gameplay and practice tests, use the following commands.
 
 ```powershell
 python -m pip install pyelftools unicorn Pillow imageio-ffmpeg==0.6.0
@@ -128,9 +140,12 @@ The translator builds all 7,219 sized Thumb functions and 33 ARM virtual-call ad
 | Original menu and Exhibition | The 2,968-frame comparison covers team selection, batting, live fielding, pitching, six outs and the return to batting in the second inning. A second route checks the CPU scoring four runs. The Windows mouse test checks resizing, menu transitions and swing input. |
 | Original sound | The build decodes 56 sounds. Windows plays looping music and effects independently. The Exhibition test compares every sound command with the ARM library. |
 | Separate batter game | Live opposing turns, defense, base commands, scoring, skipped halves and walk-offs. See [checkpoint 34](source/CHECKPOINT-34.md). |
-| Other modes and progression | Menu entries are visible. Season, player development, persistent profiles and full games through the original route still need verification. |
+| My League | Both careers accept a name, play the ninth-inning introduction, choose goals, train and resume. The batter replay finishes the first scheduled game and reloads a 1-0 record. |
+| Season and Tournament | Season training, a first game in Chance Play and reloaded standings. Both GBC and International League create brackets and resume saved matchups. The International test supplies a temporary eligible team. |
+| Homerun Race and Mission | A temporary Hall of Fame roster reaches the race result and both first missions. A pitching win persisted with 500 G Points, one recorded success and Mission 2 available. Earning Hall of Fame membership through retirement remains unverified. |
+| Online features | Match Mode needs a Season team and online registration. The Windows host stays offline and returns to the menu when a connection is required. Online opponents, downloadable events and purchases are unavailable. |
 
-The build records the translation inventory in `translation.json` and the translated entries observed during the two startup tests in `boot-coverage.json` and `display-coverage.json`. The original-menu build writes these files under `build/startup/`. The full build uses `build/`.
+The build records the translation inventory in `translation.json`. The original-menu build writes `boot-coverage.json` and `display-coverage.json` under `build/startup/`. The mode tests add `modes-coverage.json` and the extended tests add `progression-coverage.json` there. The full build uses `build/`.
 
 Game mode now carries the random state from swing selection through batting flight, live defense and the next pitch. The field renderer draws fading ball trails. Across three plays, 264 field frames matched the APK's RGB565 drawing routines using the same scene commands. Other particles, celebrations and the camera transition still need comparison. See [checkpoint 31](source/CHECKPOINT-31.md).
 

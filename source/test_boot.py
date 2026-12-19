@@ -78,7 +78,8 @@ HOST = {
     0x77634, 0x776ac, 0x776b8, 0x776e8, 0x77718, 0x77730, 0x7776c, 0x77784,
     0x77790, 0x7779c, 0x777b4, 0x777c0, 0x777e4, 0x77808, 0x778d4, 0x778e0,
     0x77958, 0x77990, 0x186aa8, 0x187a44, 0x187ebc, 0x1880f8, 0x188574,
-    0x189978, 0x189b8c, 0x77844, 0x778c8, 0x77928, 0x77838, 0x776c4,
+    0x189978, 0x189b8c, 0x77844, 0x778c8, 0x77928, 0x77838, 0x776c4, 0x7782c, 0x777a8,
+    0x77898, 0x778ec, 0x187144, 0x187968, 0x1879ac,
 }
 
 
@@ -93,17 +94,27 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
     arm.put(GUARD, 0x13572468)
     disk, streams, events = previous.copy(), {}, []
     loads, speed, ui = 0, None, None
+    timer = None
     seconds, ms = divmod(milliseconds, 1000)
 
     def set_clock(now):
         nonlocal seconds, ms
         seconds, ms = divmod(now, 1000)
 
+    def callbacks():
+        nonlocal ui, timer
+        if ui in (36, 37):  # Java ReplyComponent$2.onClick, decline review
+            ui = 14
+            arm.call(0x186030, 0, 0, 41, 2, 0, 0)
+        if timer and seconds*1000+ms>=timer[0]:
+            (_, slot, stamp), timer = timer, None
+            arm.call(0x186018, 0, 0, slot, stamp)
+
     def string(a, n=4096):
         return bytes(cpu.mem_read(a, n)).split(b'\0', 1)[0]
 
     def service(cpu, pc, size, context):
-        nonlocal loads, speed, ui
+        nonlocal loads, speed, ui, timer
         a, b, n, d = (cpu.reg_read(r) for r in arm.regs)
         v = a
         if pc==0x776ac:
@@ -114,6 +125,13 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
             v = seconds
             if a:
                 arm.put(a, v)
+        elif pc in (0x187968, 0x1879ac):
+            v = -1  # No connected Android network
+        elif pc==0x77898:
+            arm.put(GUARD+16, 101)  # ENETUNREACH, no network or account registration
+            v = -1
+        elif pc==0x778ec:
+            v = GUARD+16
         elif pc==0x77808:
             t = time.gmtime(arm.word(a))
             v = CALENDAR
@@ -145,13 +163,16 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
             v = (x>y)-(x<y)
         elif pc==0x77958:
             cpu.mem_write(a, string(b)+b'\0')
+        elif pc==0x7782c:
+            if n:
+                cpu.mem_write(a, string(b, n).ljust(n, b'\0'))
         elif pc==0x77990:
             v = locale
         elif pc in (0x77928, 0x778d4):
             index = (string(a)+b'\0').find(bytes([b & 255])) if pc==0x77928 else string(a).find(string(b))
             v = a+index if index>=0 else 0
-        elif pc==0x776b8:
-            cpu.mem_write(a+len(string(a)), string(b)+b'\0')
+        elif pc in (0x776b8, 0x777a8):
+            cpu.mem_write(a+len(string(a)), string(b, n if pc==0x777a8 else 4096)+b'\0')
         elif pc in (0x187a44, 0x187ebc):
             path = 'assets/'+string(a).decode('ascii')
             v = apk.getinfo(path).file_size if path in apk.NameToInfo else 0
@@ -206,6 +227,8 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
             speed, v = a, 0
         elif pc==0x1880f8:
             ui, v = a, 0
+        elif pc==0x187144:
+            timer, v = (seconds*1000+ms+a, b, n), 0
         else:
             raise AssertionError(hex(pc))
         cpu.reg_write(UC_ARM_REG_R0, v & 0xffffffff)
@@ -215,7 +238,7 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
         arm.hook(pc, service)
     assert arm.call(0x1860a8, 0, 0, 480, 320)==1 and not streams
     if replay:
-        replay(arm, set_clock)
+        replay(arm, set_clock, callbacks, disk)
         assert not streams
     registers = [cpu.reg_read(r) for r in (*range(UC_ARM_REG_R0, UC_ARM_REG_R0+13),
                                            UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)]

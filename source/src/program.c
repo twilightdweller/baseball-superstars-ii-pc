@@ -4,7 +4,7 @@
 
 /* Reserved addresses in the clean RTM1 image. The library ends below
    0x300000. The prepared field uses a separate address space. */
-enum { GUARD=0x380000, CALENDAR=0x381000, FILE_BASE=0x382000, HEAP=0x400000,
+enum { GUARD=0x380000, ERRNO_WORD=0x380010, CALENDAR=0x381000, FILE_BASE=0x382000, HEAP=0x400000,
        MAX_BLOCKS=32768, MAX_STREAMS=8 };
 typedef struct { uint32_t ptr,size,released; } Block;
 typedef struct { BS2Save *file; uint32_t pos; int writable; } Stream;
@@ -16,8 +16,10 @@ struct BS2Program {
     Block blocks[MAX_BLOCKS];
     unsigned allocated,sequence,speed,ui,reads,writes,width,height;
     uint32_t upload;
-    int resized,drawn;
-    uint64_t ms;
+    int resized,drawn,offline_request;
+    uint64_t ms,revision;
+    uint64_t deadline;
+    uint32_t timer_id,timer_stamp;
     int started;
     BS2Sound sound;
     void *sound_user;
@@ -106,6 +108,7 @@ static uint32_t change_file(Machine *m,BS2Program *p,const char *name,const char
         memset(src->name,0,sizeof src->name);
         memcpy(src->name,to,strlen(to)+1);
     }else memset(src,0,sizeof *src);
+    p->revision++;
     return 0;
 }
 static Stream *stream(Machine *m,BS2Program *p,uint32_t ptr){
@@ -198,6 +201,21 @@ int program_service(Machine *m,RuntimePlatform *platform){
     case 0x776c4:SW(a,1);break;          /* __cxa_guard_release */
     case 0x77718:r[0]=(uint32_t)strlen(string_at(m,a));break;
     case 0x77958:copy_string(m,a,string_at(m,b));break;
+    case 0x7782c:case 0x777a8:{ /* strncpy / strncat in the on-screen name editor */
+        if(!n || !valid(m,b,1))break;
+        size_t limit=m->capacity-b;
+        size_t len=strnlen((const char *)m->memory+b,n<limit?n:limit);
+        if(len==limit && n>limit){fault(m,pc);break;}
+        uint32_t dst=a,bytes=n;
+        if(pc==0x777a8){
+            dst+=(uint32_t)strlen(string_at(m,a));
+            bytes=(uint32_t)len+1;
+        }
+        if(m->failed || !valid(m,dst,bytes))break;
+        memmove(m->memory+dst,m->memory+b,len);
+        memset(m->memory+dst+len,0,bytes-len);
+        break;
+    }
     case 0x776b8:copy_string(m,a+(uint32_t)strlen(string_at(m,a)),string_at(m,b));break;
     case 0x776e8:{
         int order=strncmp(string_at(m,a),string_at(m,b),n);
@@ -211,6 +229,12 @@ int program_service(Machine *m,RuntimePlatform *platform){
     case 0x776ac:SW(a,(uint32_t)(p->ms/1000));SW(a+4,(uint32_t)(p->ms%1000)*1000);r[0]=0;break;
     case 0x777e4:r[0]=(uint32_t)(p->ms/1000);if(a)SW(a,r[0]);break;
     case 0x77808:r[0]=calendar(m,a);break;
+    /* This host is offline. Let the original network controller handle
+       socket failure. No ID, roster or other guest data leaves the process. */
+    case 0x1879ac:r[0]=UINT32_MAX;break; /* Natives.isNetAvailable */
+    case 0x187968:p->offline_request=1;r[0]=UINT32_MAX;break; /* netConnect */
+    case 0x77898:p->offline_request=1;SW(ERRNO_WORD,101);r[0]=UINT32_MAX;break; /* ENETUNREACH */
+    case 0x778ec:r[0]=ERRNO_WORD;break;
     case 0x777c0:r[0]=format_text(m,a,string_at(m,b),n);break;
     case 0x187a44:case 0x187ebc:{
         const RuntimeResource *f=asset(platform,string_at(m,a));
@@ -236,10 +260,21 @@ int program_service(Machine *m,RuntimePlatform *platform){
     case 0x777b4:r[0]=open_file(m,p,string_at(m,a),string_at(m,b));break;
     case 0x77844:r[0]=change_file(m,p,string_at(m,a),NULL);break;
     case 0x778c8:r[0]=change_file(m,p,string_at(m,a),string_at(m,b));break;
-    case 0x77790:{Stream *s=stream(m,p,a);if(s)s->file=NULL;r[0]=0;break;}
+    case 0x77790:{
+        Stream *s=stream(m,p,a);
+        if(s){
+            if(s->writable)p->revision++;
+            s->file=NULL;
+        }
+        r[0]=0;break;
+    }
     case 0x77634:case 0x7779c:r[0]=transfer(m,p,pc==0x77634);break;
     case 0x186aa8:p->speed=a;r[0]=0;break;
     case 0x1880f8:p->ui=a;r[0]=0;break;
+    case 0x187144: /* NexusGLActivity.OnAsyncTimerSet(delay, id, stamp) */
+        p->deadline=p->ms+a;
+        p->timer_id=b;p->timer_stamp=n;
+        r[0]=0;break;
     /* The original software renderer uploads a full RGB565 screen. Capture
        that buffer before texture filtering, scaling or Android composition. */
     case 0x187530:r[0]=0;break;  /* nearest texture filtering */
@@ -250,7 +285,7 @@ int program_service(Machine *m,RuntimePlatform *platform){
     case 0x187058:
         if(p->sound)p->sound(p->sound_user,BS2_SOUND_STOP,0,0);
         r[0]=0;break;
-    case 0x186b78:case 0x186ef4:case 0x186f38:case 0x1870fc:
+    case 0x186b78:case 0x186ef4:case 0x186f38:case 0x186f7c:case 0x1870fc:
         r[0]=0;break;  /* loading dialog and Android event notifications */
     case 0x7794c:
         if(a!=1)fault(m,pc);
@@ -313,12 +348,33 @@ int bs2_program_start(BS2Program *p,unsigned width,unsigned height){
     p->width=width;p->height=height;p->started=1;
     return 0;
 }
+/* Deliver Android callbacks between JNI calls, never from within the
+   translated renderer. The game validates the timer's cancellation stamp. */
+static int callbacks(BS2Program *p,Machine *m){
+    if(p->ui==36 || p->ui==37){
+        /* ReplyComponent's second button declines the Android store review.
+           Leaving this invisible overlay active blocks all management taps. */
+        p->ui=14;
+        m->r[3]=2;
+        SW(FIELD_STACK,0);SW(FIELD_STACK+4,0);
+        call(p->context,0x186030,0,0,41);
+        if(m->failed || m->r[13]!=FIELD_STACK)return 0;
+    }
+    if(p->deadline && p->ms>=p->deadline){
+        p->deadline=0;
+        m->r[3]=p->timer_stamp;
+        call(p->context,0x186018,0,0,p->timer_id);
+        if(m->failed || m->r[13]!=FIELD_STACK)return 0;
+    }
+    return 1;
+}
 int bs2_program_render(BS2Program *p,uint64_t ms,uint16_t *pixels,size_t count){
     if(!p || !p->started || !pixels || count<480*320 || p->width!=480 || p->height!=320 ||
        ms<p->ms || ms/1000>INT32_MAX)return -1;
     Machine *m=runtime_machine(p->context);
     if(m->failed)return -1;
     p->ms=ms;
+    if(!callbacks(p,m))return -1;
     if(!p->resized){
         m->r[3]=p->height;
         call(p->context,0x1862d4,0,0,p->width); /* NativeInitDeviceInfo */
@@ -349,9 +405,13 @@ int bs2_program_touch(BS2Program *p,unsigned event,unsigned x,unsigned y){
 }
 int bs2_program_save(const BS2Program *p,BS2Profile *out){
     if(!p || !p->started || !out || runtime_machine(p->context)->failed)return -1;
+    for(unsigned i=0;i<MAX_STREAMS;i++)
+        if(p->streams[i].file && p->streams[i].writable)return 1;
     *out=p->profile;
     return 0;
 }
+uint64_t program_revision(const BS2Program *p){return p->revision;}
+int program_offline_request(const BS2Program *p){return p->offline_request;}
 void bs2_program_close(BS2Program *p){if(p){bs2_field_close(p->context);free(p);}}
 BS2LiveField *program_context(BS2Program *p){return p->context;}
 unsigned program_reads(const BS2Program *p){return p->platform.loads;}

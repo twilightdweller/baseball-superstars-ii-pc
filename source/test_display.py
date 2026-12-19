@@ -16,7 +16,7 @@ GLES = {
     0x77724, 0x77754, 0x77778, 0x777d8, 0x777f0, 0x77820, 0x7785c, 0x77868,
     0x77874, 0x778b0, 0x778f8, 0x77904, 0x77934, 0x7794c,
 }
-ANDROID = {0x187530, 0x186b78, 0x186ef4, 0x186f38, 0x187010, 0x18709c, 0x187058, 0x1870fc}
+ANDROID = {0x187530, 0x186b78, 0x186ef4, 0x186f38, 0x186f7c, 0x187010, 0x18709c, 0x187058, 0x1870fc}
 PIXELS = 480*320
 # One queued event before NativeRender, as in NexusGLRenderer.drawFrame.
 # Exhibition, confirm, New Game, player team, CPU team, stadium,
@@ -59,8 +59,9 @@ def exhibition(fastballs=False):
     return 2968, taps
 
 
-def compare(apk, dll, image, program, directory, fastballs):
-    frames, taps = exhibition(fastballs)
+def verify_replay(apk, dll, image, program, frames, taps, previous, directory=None, fastballs=False,
+                  inspect=None):
+    """Compare a full original/native session starting from the same virtual files."""
     inputs = touches(taps)
     pixels = (C.c_uint16*PIXELS)()
     regs = (C.c_uint32*24)()
@@ -96,7 +97,7 @@ def compare(apk, dll, image, program, directory, fastballs):
             uploads.append(bytes(cpu.mem_read(args[4], PIXELS*2)))
         cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
-    def replay(arm, set_clock):
+    def replay(arm, set_clock, callbacks, disk):
         nonlocal frame
         for pc in GLES | ANDROID:
             arm.hook(pc, callback)
@@ -112,6 +113,7 @@ def compare(apk, dll, image, program, directory, fastballs):
                 event, x, y = inputs[frame]
                 arm.call(0x186030, 0, 0, event, x, y, 0)
                 assert dll.bs2_program_touch(program, event, x, y)==0, ('touch', frame)
+            callbacks()
             arm.call(0x1876b8, 0, 0, 0)
             assert len(uploads)==1, (frame, len(uploads))
             expected = uploads.pop()
@@ -127,17 +129,21 @@ def compare(apk, dll, image, program, directory, fastballs):
             if expected!=blank:
                 visible.append(frame)
                 distinct.add(hashlib.sha256(expected).digest())
-            if frame in (0,47,104,150,211,309,378,462,514,565,625,841,940,1050,1104,1234,1510,2062,2614,2832,2915,frames-1):
+            if inspect:
+                inspect(frame+1, expected, disk)
+            if directory and frame in (0,47,104,150,211,309,378,462,514,565,625,841,940,1050,1104,1234,1510,2062,2614,2832,2915,frames-1):
                 print(f'Frame {frame} matched, {len(distinct)} distinct nonblank screens.', flush=True)
 
-    disk, state, expected, events = reference(apk, image, {}, EPOCH_MS, 0, replay)
+    disk, state, expected, events = reference(apk, image, previous, EPOCH_MS, 0, replay)
     memory = dll.bs2_test_snapshot(program, regs, visited)
     assert list(regs[13:14])==state[13:14] and list(regs[15:])==state[15:], (list(regs), state)
+    profile = Profile()
+    assert dll.bs2_program_save(program, profile)==0 and profile.contents()==disk
+    if directory is None:
+        return profile, bytes(pixels), bytes(visited), events, len(arm_audio)
     # The second hard contact initializes ScreenZoomBlur's local lookup table.
     guard = 0x1fc8b4
     assert C.string_at(memory+guard, 4)==expected[guard:guard+4]==struct.pack('<I', 1)
-    profile = Profile()
-    assert dll.bs2_program_save(program, profile)==0 and profile.contents()==disk
     assert sorted(set(range(frames))-set(visible))==[*range(104),186,187,351,352,386,387]
     assert {0x186ef4, 0x186b78}<={pc for pc,_ in notifications}
     print(f'{len(taps)} taps, {len(arm_audio)} sound events matched. Vibration frames: {vibrations}.')
@@ -172,7 +178,7 @@ def main(apk_path, library, directory, fastballs=False):
         program = dll.bs2_program_open(image, len(image), files, len(files), 0, EPOCH_MS, None)
         assert program
         try:
-            compare(apk, dll, image, program, directory, fastballs)
+            verify_replay(apk, dll, image, program, *exhibition(fastballs), {}, directory, fastballs)
         finally:
             dll.bs2_program_close(program)
 

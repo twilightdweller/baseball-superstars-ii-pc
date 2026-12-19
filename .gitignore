@@ -4,6 +4,10 @@
 *.lib
 *.exp
 *.obj
+profile-*.dat
+profile.lock
+profile.tmp
+*.sav
 __pycache__/
 build/
 .venv/

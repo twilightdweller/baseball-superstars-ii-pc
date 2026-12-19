@@ -27,6 +27,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--verify-startup', action='store_true',
                       help='Build and check the original Windows menu from the APK. No match cache required.')
+    mode.add_argument('--verify-modes', action='store_true',
+                      help='Check offline progression and profile reloads against the supplied ARM library.')
     mode.add_argument('--verify-cpu', action='store_true',
                       help='Check native team loading and live CPU turns against ARM, without replacing the viewer.')
     mode.add_argument('--rebuild-game', action='store_true',
@@ -36,6 +38,8 @@ def main():
     mode.add_argument('--quick-flight', action='store_true',
                         help='Build just ball physics and compare with the last extracted paths. Skips live ARM tests.')
     args = parser.parse_args()
+    if args.verify_modes:
+        args.verify_startup = True
     apk = args.apk.resolve()
     if not (args.runner_games or args.quick_flight):
         if not apk.is_file() or hashlib.sha256(apk.read_bytes()).hexdigest()!=SUPPORTED_APK:
@@ -176,6 +180,10 @@ def main():
         inputs = [str(apk), str(output_dir / 'bs2-live-field.dll'), str(output_dir)]
         return all(run(test, [sys.executable, test+'.py', *inputs]) for test in tests)
 
+    def check_store():
+        return (compile_target('profile-store', ['src/profile_store.c'], dll=True) and
+                run('test_profile', [sys.executable, 'test_profile.py', str(output_dir)]))
+
     def build_original():
         # Keep the APK's original compressed payloads. The translated game
         # asks for these by path and performs its own decompression.
@@ -188,19 +196,22 @@ def main():
                 pack.write(path)
                 pack.write(archive.read(f))
         sounds = str(output_dir/'program-audio.bin')
-        return (run('pack_audio', [sys.executable, 'pack_audio.py', str(apk), sounds]) and
+        return (check_store() and run('pack_audio', [sys.executable, 'pack_audio.py', str(apk), sounds]) and
                 compile_target('test_audio', ['test_audio.c', 'src/audio.c']) and
                 run('test_audio', [str(output_dir/'test_audio.exe'), sounds]) and
                 compile_target('BS2-Original', ['src/original.c', 'src/audio.c', 'src/live_field.c', 'src/platform.c',
-                                                'src/program.c', str(field_obj)]) and
+                                                'src/program.c', 'src/profile_store.c', str(field_obj)]) and
                 run('test_original_window', [sys.executable, 'test_original_window.py', str(apk),
                                               str(output_dir/'bs2-live-field.dll'), str(output_dir),
                                               str(BUILD/'BS2-Original.exe')]))
 
     if args.verify_startup:
         sources = ['src/live_field.c', 'src/platform.c', 'src/program.c', 'src/roster.c', str(field_obj), 'test_program.c']
-        ok = (build_field() and compile_target('bs2-live-field', sources, dll=True) and
-              test_runtime('test_program', 'test_rosters', 'test_boot', 'test_display') and build_original())
+        ok = build_field() and compile_target('bs2-live-field', sources, dll=True)
+        if args.verify_modes:
+            ok = ok and check_store() and test_runtime('test_modes')
+        else:
+            ok = ok and test_runtime('test_program', 'test_rosters', 'test_boot', 'test_display') and build_original()
         return 0 if ok else 1
 
     def test_cpu():
