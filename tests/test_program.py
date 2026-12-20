@@ -87,6 +87,9 @@ def compare(program, dll, image, width, height):
 
 if __name__=='__main__':
     dll = C.CDLL(str(Path(sys.argv[2]).resolve()))
+    dll.bs2_test_loop.argtypes = []
+    assert dll.bs2_test_loop()==0, 'Translated loop did not honor a stop, budget or memory fault'
+    print('Direct loop stops, bounds and coverage passed.')
     dll.bs2_test_startup.argtypes = [C.c_void_p, C.c_size_t, C.c_uint, C.c_uint,
                                      C.c_void_p, C.c_void_p, C.c_size_t]
     directory = Path(sys.argv[3])

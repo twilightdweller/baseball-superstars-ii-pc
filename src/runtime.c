@@ -128,9 +128,11 @@ uint32_t runtime_enter(BS2Runtime *f,uint32_t pc,uint32_t stop,uint32_t a,uint32
 }
 uint32_t runtime_resume(BS2Runtime *f,uint32_t stop){
     Machine *m=&f->machine;
-    unsigned limit=m->pc==0x1876b8?90000000:6000000;
-    for(unsigned i=0;!m->failed && m->pc!=stop;++i){
-        if(i==limit || m->pc==GUEST_RETURN){fault(m,m->pc);break;}
+    m->stop=stop;
+    m->remaining=m->pc==0x1876b8?90000000:6000000;
+    while(!m->failed && m->pc!=stop){
+        if(!m->remaining || m->pc==GUEST_RETURN){fault(m,m->pc);break;}
+        --m->remaining;
         if(!service(f))runtime_dispatch(m);
     }
     return m->r[0];

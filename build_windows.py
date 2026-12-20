@@ -103,7 +103,7 @@ def compile_game(apk, env, tests):
     python('translate', 'tools/compile_game.py', apk, WORK)
     obj = WORK / 'translated.obj'
     stamp = obj.with_suffix('.sha256')
-    flags = ['/nologo', '/std:c11', '/c', '/Od', '/bigobj', '/MT', '/I.', '/Fo' + obj.name]
+    flags = ['/nologo', '/std:c11', '/c', '/O2', '/bigobj', '/MT', '/I.', '/Fo' + obj.name]
     key = hashlib.sha256(' '.join(flags).encode())
     for path in (WORK / 'game_native.inc', ROOT / 'src/translated.c', ROOT / 'src/machine.h',
                  cl, cl.with_name('c1.dll')):
@@ -122,6 +122,9 @@ def compile_game(apk, env, tests):
         options = list(libraries)
         if dll:
             flags.append('/LD')
+            # ctypes loads both test DLLs directly. Avoid replacing an
+            # otherwise unused import library on each verification build.
+            options.append('/NOIMPLIB')
             exports = {symbol for p in paths for symbol in re.findall(r'\b(bs2_\w+)\s*\(', p.read_text())}
             options.extend('/EXPORT:' + name for name in sorted(exports))
         run('link-' + Path(output).stem, [cl, *flags, *paths, *extra, '/Fe:' + output,

@@ -1,6 +1,34 @@
 /* Test DLL only. Expose the guest state for independent ARM comparisons. */
 #include "program.h"
 
+/* Exercise a real back edge in inflate_fast with a small private buffer.
+   Enter at the byte copy, then leave before the routine's next block. */
+int bs2_test_loop(void){
+    enum { COPY=0x1b671c, STACK=0x1000, SOURCE=0x1400, DEST=0x1800 };
+    for(unsigned trial=0;trial<3;trial++){
+        uint8_t memory[0x2000]={0};
+        uint8_t coverage[PROGRAM_COVERAGE_SIZE]={0};
+        Machine machine={0},*m=&machine;
+        m->memory=memory;m->capacity=sizeof memory;
+        m->coverage=coverage;
+        m->pc=COPY;m->r[13]=STACK;
+        m->r[1]=4;m->r[2]=DEST;
+        SW(STACK+24,trial==2?0:SOURCE);
+        memcpy(memory+SOURCE+2,"abcd",4);
+        /* Stop address, exhausted budget and invalid memory, respectively. */
+        m->stop=trial==0?COPY:GUEST_RETURN;
+        m->remaining=1;
+        runtime_dispatch(m);
+        unsigned taken=trial==1;
+        if(m->pc!=COPY || m->remaining!=1-taken || m->r[3]!=1+taken)return 1;
+        if(coverage[COPY>>4]!=(taken<<((COPY>>1)&7)))return 2;
+        if(trial==2){
+            if(m->failed!=COPY || m->address!=2)return 3;
+        }else if(m->failed || memcmp(memory+DEST+2,"ab",1+taken))return 4;
+    }
+    return 0;
+}
+
 int bs2_test_arithmetic(BS2Program *p,uint32_t pc,uint32_t *words){
     BS2Runtime *ctx=program_context(p);
     Machine *m=runtime_machine(ctx);

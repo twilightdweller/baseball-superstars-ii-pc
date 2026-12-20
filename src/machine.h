@@ -11,6 +11,8 @@ typedef struct {
     uint32_t r[16],pc,failed,address,n,z,c,v,heap;
     uint8_t *memory;
     uint32_t capacity;
+    uint32_t remaining,stop;
+    uint8_t *coverage;
 } Machine;
 static inline void fault(Machine *m, uint32_t pc){if(!m->failed)m->failed=pc?pc:1;}
 static inline int valid(Machine *m,uint32_t a,uint32_t bytes){
@@ -30,6 +32,15 @@ static inline void write_mem(Machine *m,uint32_t a,uint32_t value,unsigned n){
 #define SH(a,v) write_mem(m,(a),(v),2)
 #define SB(a,v) write_mem(m,(a),(v),1)
 #define J(a) do{m->pc=(a)&~1u;return;}while(0)
+/* A direct jump inside a translated loop has the same budget, stop and
+   coverage semantics as returning to the outer dispatcher. */
+#define LOCAL_JUMP(a) do { \
+    m->pc=(a); \
+    if(m->failed || m->pc==m->stop || !m->remaining)return; \
+    --m->remaining; \
+    if(m->coverage)m->coverage[(a)>>4]|=(uint8_t)(1u<<(((a)>>1)&7)); \
+    goto target_##a; \
+} while(0)
 static inline uint32_t nz(Machine *m,uint32_t v){m->z=!v;m->n=v>>31;return v;}
 static inline uint32_t add(Machine *m,uint32_t a,uint32_t b,uint32_t c){
     uint64_t s=(uint64_t)a+b+c;

@@ -37,7 +37,7 @@ Use the left mouse button for the original touchscreen controls. Click a mode to
 
 ### Saves
 
-The game saves at its own checkpoints. To resume, select the same mode and role. For Exhibition, choose **Continue**. The saved position can be earlier than the last pitch.
+The game saves at its own checkpoints. To resume, select the same mode and role. In Exhibition, choose **Continue** to pick up at the saved half-inning. When a game ends, click through the scoreboard and results screen to return to the menu. After a completed game, **Continue** opens team selection.
 
 Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Replacing the executable keeps your saves. To back up progress or move it to another PC, close the game and copy both `profile-0.dat` and `profile-1.dat` if present. They are two generations of one profile. Only one running game can use a profile at a time.
 
@@ -45,17 +45,17 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 
 | Mode | Verified so far |
 | --- | --- |
-| Exhibition | Team and stadium selection, batting, pitching, live fielding, entry into the second inning and resuming in a new Windows process |
+| Exhibition | A complete game through the top of the ninth, with batting, pitching, fielding, pitcher changes, saves, final results and earned G Points after a restart |
 | My League | Both career introductions, goals, training and reloading. The batter route also completes the first scheduled game and reloads the standings. |
 | Season | Team setup, training, first scheduled game in Chance Play, saved standings and earned points |
 | Tournament | GBC and International League brackets, first innings and saved matchups |
 | Homerun Race | Ten attempts through the results screen |
 | Mission | First batting and pitching missions, a pitching victory, saved points and the next mission becoming available |
 
-The tests for International League, Homerun Race and Mission use temporary profiles that meet the prerequisites. The playable game keeps its normal unlock requirements. Full seasons, career retirement, tournament finals and nine-inning Exhibition games still need verification. Online Match, purchases and downloadable events are unavailable.
+The home team led after the top of the ninth in the tested Exhibition game. A bottom-of-the-ninth finish, extra innings, full seasons, career retirement and tournament finals still need verification. The tests for International League, Homerun Race and Mission use temporary profiles that meet the prerequisites. The playable game keeps its normal unlock requirements. Online Match, purchases and downloadable events are unavailable.
 
 ## Development
 
-`src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library. See [checkpoint 38](docs/CHECKPOINT-38.md) for verification commands, results and links to earlier work.
+`src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library. See [checkpoint 39](docs/CHECKPOINT-39.md) for the full Exhibition replay, performance measurements and verification commands.
 
 Keep the APK and local builds private. The repository provides the code for building the game. The executable includes resources from your copy of the APK.

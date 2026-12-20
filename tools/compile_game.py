@@ -52,12 +52,14 @@ def branch(data, pc):
     if h>>12==13 and (h>>8)&15<14:
         return pc+4+2*signed(h&255,8)
 
-def emit(data, pc):
+def emit(data, pc, local_target=None):
     h=read16(data,pc)
     dst,src,third=h&7,(h>>3)&7,(h>>6)&7
     d,s=f'r[{dst}]',f'r[{src}]'
     i=(h>>6)&31
     def go(target,link=False):
+        if not link and target == local_target:
+            return f'LOCAL_JUMP({target});'
         return (f'r[14]={pc+5}u;' if link else '')+f'J({target}u);'
     if h<0x1800:
         op=('LSL','LSR','ASR')[h>>11]
@@ -203,6 +205,64 @@ def entry_scope(elf,data,funcs,region,all_functions,translated):
             'indirect_call_sites':[hex(pc) for pc in sorted(indirect)]}
 
 
+# These routines account for most jumps when drawing sprites, blending
+# backgrounds and unpacking resources. Compile nearby blocks together.
+HOT_ROUTINE = re.compile(r'DrawOP_|Screen_.*16|ScreenZoomBlur|MC_grpDrawLine|'
+                         r'inflate_fast|inflate_codes|adler32|Gcx_MM_Alloc')
+
+
+def write_translation(output, data, pages, funcs, names):
+    routines = [(a, a + size) for a, size in funcs.items() if HOT_ROUTINE.search(names[a])]
+    hot = {pc >> 10 for start, end in routines for pc in range(start & ~1023, end, 1024)}
+    groups = defaultdict(dict)
+    owners = {}
+    for page, cases in sorted(pages.items()):
+        owner = page & ~3 if page >> 2 in hot else page
+        groups[owner].update(cases)
+        owners[page] = owner
+
+    # Only non-linking branches inside one routine can skip dispatch.
+    # Returns, service calls, indirect branches and test boundaries stay external.
+    jumps = {}
+    for start, end in routines:
+        for pc in range(start, end, 2):
+            if pc not in pages.get(pc >> 8, ()) or read16(data, pc) >> 11 == 0x1e:
+                continue
+            dst = branch(data, pc)
+            if (dst is not None and start < dst < end and pc >> 10 == dst >> 10
+                    and dst not in funcs and dst not in BOUNDARIES and dst in pages.get(dst >> 8, ())):
+                jumps[pc] = dst
+    labels = set(jumps.values())
+    with output.open('w') as f:
+        # Full optimization of every cold switch is costly on the build machine.
+        # Keep optimization enabled for the inner loops and dispatcher.
+        for optimize in (True, False):
+            if not optimize:
+                print('#pragma optimize("",off)', file=f)
+            for owner, cases in sorted(groups.items()):
+                if (owner >> 2 in hot) != optimize:
+                    continue
+                print(f'static void page_{owner:x}(Machine *m){{uint32_t *r=m->r,t;(void)t;(void)r; switch(m->pc){{', file=f)
+                prev = None
+                last = None
+                for pc, line in sorted(cases.items()):
+                    if prev is not None and (prev != pc or pc in BOUNDARIES or last >> 8 != pc >> 8):
+                        print(f'J({prev}u);', file=f)
+                    if pc in jumps:
+                        line = emit(data, pc, jumps[pc])
+                    label = f'target_{pc}:' if pc in labels else ''
+                    print(f'case {pc}u:{label}{line}', file=f)
+                    last = pc
+                    prev = pc + (4 if read16(data, pc) >> 11 == 0x1e else 2)
+                print(f'J({prev}u);default:fault(m,m->pc);}}}}', file=f)
+        print('#pragma optimize("",on)', file=f)
+        print('void runtime_dispatch(Machine *m){switch(m->pc>>8){', file=f)
+        for page, owner in owners.items():
+            print(f'case {page}:page_{owner:x}(m);return;', file=f)
+        print('default:fault(m,m->pc);}}', file=f)
+    return len(jumps)
+
+
 def generate(archive, directory):
     raw=archive.read('lib/armeabi/libgameDSO.so')
     elf=ELFFile(BytesIO(raw))
@@ -269,18 +329,8 @@ def generate(archive, directory):
                           for k,v in sorted(classes.items())}}
     inventory['dex']=dex_inventory(archive.read('classes.dex'),inventory['jni']['roots'])
     (directory/'translation.json').write_text(json.dumps(inventory,indent=2)+'\n')
-    with (directory/'game_native.inc').open('w') as f:
-        for page,cases in sorted(pages.items()):
-            print(f'static void page_{page:x}(Machine *m){{uint32_t *r=m->r,t;(void)t;(void)r; switch(m->pc){{',file=f)
-            prev=None
-            for pc,line in sorted(cases.items()):
-                if prev is not None and (prev!=pc or pc in BOUNDARIES): print(f'J({prev}u);',file=f)
-                print(f'case {pc}u:{line}',file=f)
-                prev=pc+(4 if read16(data,pc)>>11==0x1e else 2)
-            print(f'J({prev}u);default:fault(m,m->pc);}}}}',file=f)
-        print('void runtime_dispatch(Machine *m){switch(m->pc>>8){',file=f)
-        for page in sorted(pages):print(f'case {page}:page_{page:x}(m);return;',file=f)
-        print('default:fault(m,m->pc);}}',file=f)
+    count=write_translation(directory/'game_native.inc',data,pages,funcs,names)
+    print(f'{count} direct loop branches')
     write_image(directory/'program-data.bin',program_data(elf,regions,types,base,end))
     print(f"{len(funcs)} Thumb functions, {len(adapters)} ARM adapters, "
           f"{inventory['instruction_labels']} native labels")

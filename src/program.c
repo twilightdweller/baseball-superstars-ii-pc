@@ -332,6 +332,7 @@ BS2Program *bs2_program_open(const void *image,size_t size,const RuntimeResource
     p->context=runtime_open(image,size,&p->platform);
     if(!p->context){free(p);return NULL;}
     Machine *m=runtime_machine(p->context);
+    m->coverage=p->visited;
     m->heap=HEAP;
     SW(0x1eb8e8,GUARD);SW(GUARD,0x13572468);
     return p;
