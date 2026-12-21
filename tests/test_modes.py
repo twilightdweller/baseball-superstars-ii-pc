@@ -114,6 +114,22 @@ def field_inputs(start, count):
     return taps
 
 
+HOMERUN_RACE = {
+    150:(240,56),179:(240,110),222:(131,179),246:(127,194),298:(243,151),
+    348:(127,194),425:(230,151),459:(429,263),526:(431,262),
+    **{i:(431,261) for i in range(554,1004,18)},1004:(427,265),1037:(432,269),
+}
+MISSION = {150:(240,82),179:(240,110),430:(213,150)}
+BAT_MISSION = {
+    **MISSION,203:(170,213),246:(134,181),270:(117,102),299:(118,100),347:(162,215),
+    472:(430,263),**{i:(429,263) for i in range(542,763,17)},
+}
+PITCH_MISSION = {
+    **MISSION,203:(332,213),246:(135,180),270:(118,101),300:(119,101),348:(162,217),
+    485:(333,284),500:(198,143),508:(234,138),**field_inputs(582,4),
+}
+
+
 def scheduled_game():
     # Finish the first Season fixture in Chance Play. The original controller
     # selects each situation and simulates the intervening plays.
@@ -204,20 +220,9 @@ def cases(group, play, fixture=None):
         play('Exhibition Continue', 275, {150:(239,110),180:(240,152)}, '332b4d575120d6e9',
              active, 'nr', read_only=True)
     elif group=='hall':
-        play('Homerun Race through ten attempts', 1109, {
-            150:(240,56),179:(240,110),222:(131,179),246:(127,194),298:(243,151),
-            348:(127,194),425:(230,151),459:(429,263),526:(431,262),
-            **{i:(431,261) for i in range(554,1004,18)},1004:(427,265),1037:(432,269),
-        }, 'ed2c8274df32b301', fixture, 'br')
-        mission = {150:(240,82),179:(240,110),430:(213,150)}
-        play('Mission 1 batting', 763, {
-            **mission,203:(170,213),246:(134,181),270:(117,102),299:(118,100),347:(162,215),
-            472:(430,263),**{i:(429,263) for i in range(542,763,17)},
-        }, 'd4833d05a5586ce5', fixture)
-        play('Mission 1 pitching and fielding', 1022, {
-            **mission,203:(332,213),246:(135,180),270:(118,101),300:(119,101),348:(162,217),
-            485:(333,284),500:(198,143),508:(234,138),**field_inputs(582,4),
-        }, '729ddea6f0f83a0a', fixture)
+        play('Homerun Race through ten attempts', 1109, HOMERUN_RACE, 'ed2c8274df32b301', fixture, 'br')
+        play('Mission 1 batting', 763, BAT_MISSION, 'd4833d05a5586ce5', fixture)
+        play('Mission 1 pitching and fielding', 1022, PITCH_MISSION, '729ddea6f0f83a0a', fixture)
     elif group=='unlocks':
         for label, y, option, digest in (
             ('Homerun Race needs Hall of Fame',56,None,'1ef68f63919b605c'),

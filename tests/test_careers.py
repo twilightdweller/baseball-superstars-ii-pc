@@ -3,8 +3,6 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from unicorn.arm_const import UC_ARM_REG_R0
-
 from test_boot import EPOCH_MS, reference
 from test_display import start_display, touches
 from test_modes import BATTER, PITCHER, field_inputs, from_disk, goals, run_replays
@@ -13,7 +11,28 @@ PITCH, BAT = 3, 4
 SELECT = {PITCH: (329,211), BAT: (166,211)}
 
 
-def final_day(apk, image, saved, role):
+def qualifying_record(arm, manager, role, instance):
+    """Supply a synthetic record for the retirement branch, before the final game."""
+    sim, game, _, stats = instance
+    mode = arm.call(0x17f2d0, manager, role)  # GetRaiseMode
+    assert mode and stats and arm.word(stats+24)==mode
+    # Finish a simulated game so the stats manager has a result to post.
+    for _ in range(150):
+        arm.call(0xeca8c, sim)  # Simulate
+        arm.call(0xecb78, sim, 1)  # CheckRun
+        if (arm.cpu.mem_read(game+303,1)[0]==8 and arm.cpu.mem_read(game+9,1)[0]==1
+                and arm.cpu.mem_read(game+6,1)[0]==3):
+            break
+    else:
+        raise AssertionError('Expected three outs in the bottom of the ninth')
+    # Reuse one result to model the missing years. Never insert a Hall player.
+    for _ in range(405 if role==BAT else 600):
+        arm.call(0xc4f7c, stats)  # SetRaiseModePopularityAndRecord
+    arm.call(0xe0fb4, mode, 850)  # SetReputation
+    return mode
+
+
+def final_day(apk, image, saved, role, *, qualify=False):
     """Build a test-only year 10 fixture using the original game's simulator.
 
     The input is the actual save after game one. Load game two to initialize
@@ -21,40 +40,48 @@ def final_day(apk, image, saved, role):
     date, then let the game write its own save. No career events or decisions
     from the skipped years are implied by this fixture.
     """
+    # Choose a simulation with positive batter stats for the retirement case.
+    epoch = EPOCH_MS + (1001 if qualify and role==BAT else 0)
+
     def advance(arm, set_clock, callbacks, disk):
         instances = []
 
         def remember(cpu, pc, size, unused):
-            instances.append(cpu.reg_read(UC_ARM_REG_R0))
+            instances.append(tuple(cpu.reg_read(r) for r in arm.regs))
 
         arm.hook(0xeb5e8, remember)  # CSimulation::Init
         start_display(arm)
         inputs = touches({150:(240,110),175:(330 if role==PITCH else 166,211),
                           230:(459,301),260:(459,301)})
-        for frame in range(324):
-            set_clock(EPOCH_MS+55*frame)
+        for frame in range(351 if qualify else 324):
+            set_clock(epoch+55*frame)
             if frame in inputs:
                 arm.call(0x186030, 0, 0, *inputs[frame], 0)
             callbacks()
             arm.call(0x1876b8, 0, 0, 0)
-        assert instances and instances[0] and arm.word(0x1fc8f8)==role
+        assert instances and instances[0][0] and arm.word(0x1fc8f8)==role
+        sim = instances[0][0]
         manager = arm.word(0x1fb7e0)
         league = arm.call(0x17f5b0, manager, role)  # GetLeague
         assert league and arm.call(0xdfd5c, league, 0)==1
+        if qualify:
+            mode = qualifying_record(arm, manager, role, instances[0])
         arm.call(0xdfdb4, league, 9)  # SetSeasonYear, zero based
         for day in range(1, 44):
             # Sim_Pennantrace normally skips the human team. Index 10
             # leaves all ten clubs in the simulation for this fixture.
-            arm.call(0xed188, instances[0], role, league, 10)
+            arm.call(0xed188, sim, role, league, 10)
             arm.call(0xdfdac, league)  # DoNextGame
             assert arm.call(0xdfd5c, league, 0)==day+1
         for club in range(10):
             wins = arm.call(0xdfe2c, league, club, 1)
             losses = arm.call(0xdfeb4, league, club, 1)
             assert wins+losses==44, (club, wins, losses)
+        if qualify:
+            assert arm.call(0xdf3c8, mode)==2  # GetNormalEnding
         assert arm.call(0x182f80, manager, role)==1  # SaveGameMode
 
-    disk, *_ = reference(apk, image, saved.contents(), EPOCH_MS, 0, advance)
+    disk, *_ = reference(apk, image, saved.contents(), epoch, 0, advance)
     return from_disk(disk)
 
 
