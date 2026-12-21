@@ -95,6 +95,10 @@ def gated_fixture(apk, image, group):
         arm.call(0x180994, manager, options+0x7914, 0, 0)  # first ace pitcher
         arm.call(0x182808, manager)  # SaveHallOfFame
     disk, *_ = reference(apk, image, {}, EPOCH_MS, 0, add_players)
+    return from_disk(disk)
+
+
+def from_disk(disk):
     p = Profile()
     for f, (name, data) in zip(p.files, disk.items()):
         f.name, f.size = name, len(data)
@@ -231,6 +235,15 @@ def cases(group, play, fixture=None):
 
 
 def run_group(group, apk_path, library, directory):
+    def scenario(apk, image, play):
+        fixture = gated_fixture(apk, image, group) if group in ('hall', 'reward', 'international') else None
+        cases(group, play, fixture)
+
+    return run_replays(apk_path, library, directory, scenario)
+
+
+def run_replays(apk_path, library, directory, scenario):
+    """Run a sequence of visits with ARM comparisons and private Windows saves."""
     dll, store = load_dll(library), Store(directory)
     image = (directory/'program-data.bin').read_bytes()
     scope = json.loads((directory/'translation.json').read_text())
@@ -239,7 +252,8 @@ def run_group(group, apk_path, library, directory):
     with TemporaryDirectory(dir=directory) as private, zipfile.ZipFile(apk_path) as apk:
         files = resources(apk)
 
-        def play(label, frames, taps, digest, initial=None, file=None, observe=None, read_only=False):
+        def play(label, frames, taps, digest, initial=None, file=None, observe=None, read_only=False,
+                 removed=()):
             snapshots = {}
             path = Path(private)/str(len(results))
             saved = store.round_trip(path, initial) if initial is not None else Profile()
@@ -274,7 +288,7 @@ def run_group(group, apk_path, library, directory):
                     assert disk[name]==previous[name] and ('write', name) not in transfers
                 else:
                     assert ('write', name) in transfers and disk[name]!=previous.get(name)
-            assert previous.keys()<=disk.keys(), label
+            assert previous.keys()-disk.keys()==set(removed), label
             store.round_trip(path, profile)
             covered = {pc for pc in entries if hits[pc>>4] & (1<<((pc>>1)&7))}
             reached.update(covered)
@@ -283,8 +297,7 @@ def run_group(group, apk_path, library, directory):
             print(f'{label} matched ({len(covered)} entries, {len(transfers)} transfers)', flush=True)
             return profile, snapshots
 
-        fixture = gated_fixture(apk, image, group) if group in ('hall', 'reward', 'international') else None
-        cases(group, play, fixture)
+        scenario(apk, image, play)
     return reached, results
 
 

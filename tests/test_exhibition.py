@@ -114,7 +114,7 @@ def postgame():
     }, {150:(239,110),205:(240,152)}
 
 
-def native(dll, image, files, saved, frames, taps, screens):
+def native(dll, image, files, saved, frames, taps, screens, snapshots=None):
     inputs = touches(taps)
     pixels = (C.c_uint16*PIXELS)()
     program = dll.bs2_program_open(image, len(image), files, len(files), 0, EPOCH_MS, saved)
@@ -128,6 +128,10 @@ def native(dll, image, files, saved, frames, taps, screens):
             if i+1 in screens:
                 digest = hashlib.sha256(pixels).hexdigest()
                 assert digest.startswith(screens[i+1]), (i+1, digest)
+            if snapshots is not None and i+1 in snapshots:
+                snapshot = Profile()
+                assert dll.bs2_program_save(program, snapshot)==0
+                snapshots[i+1] = snapshot
         result = Profile()
         assert dll.bs2_program_save(program, result)==0
         return result

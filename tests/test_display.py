@@ -59,6 +59,28 @@ def exhibition(fastballs=False):
     return 2968, taps
 
 
+def start_display(arm, notify=None, uploads=None):
+    """Start the original renderer, optionally observing its platform calls."""
+    def callback(cpu, pc, size, unused):
+        if pc in ANDROID:
+            if notify is not None:
+                notify(cpu, pc)
+            cpu.reg_write(UC_ARM_REG_R0, 0)
+        elif pc==0x7794c:  # glGenTextures
+            assert cpu.reg_read(UC_ARM_REG_R0)==1
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R0+1), struct.pack('<I', 1))
+        elif pc==0x778b0 and uploads is not None:  # glTexSubImage2D
+            args = struct.unpack('<5I', cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 20))
+            assert args[:4]==(480, 320, 0x1907, 0x8363)
+            uploads.append(bytes(cpu.mem_read(args[4], PIXELS*2)))
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    for pc in GLES | ANDROID:
+        arm.hook(pc, callback)
+    arm.call(0x1862d4, 0, 0, 480, 320)
+    arm.call(0x1867a8, 0, 0, 480, 320)
+
+
 def verify_replay(apk, dll, image, program, frames, taps, previous, directory=None, fastballs=False,
                   inspect=None):
     """Compare a full original/native session starting from the same virtual files."""
@@ -78,33 +100,20 @@ def verify_replay(apk, dll, image, program, frames, taps, previous, directory=No
     def on_sound(user, sound_id, volume, loop):
         native_audio.append((frame, sound_id, volume, loop))
 
-    def callback(cpu, pc, size, unused):
-        if pc in ANDROID:
-            notifications.append((pc, cpu.reg_read(UC_ARM_REG_R0)))
-            if pc==0x18709c:
-                arm_audio.append((frame, *(cpu.reg_read(UC_ARM_REG_R0+i) for i in range(3))))
-            elif pc==0x187058:
-                arm_audio.append((frame, -1, 0, 0))
-            elif pc==0x187010:
-                vibrations.append(frame)
-            cpu.reg_write(UC_ARM_REG_R0, 0)
-        elif pc==0x7794c:  # glGenTextures
-            assert cpu.reg_read(UC_ARM_REG_R0)==1
-            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R0+1), struct.pack('<I', 1))
-        elif pc==0x778b0:  # glTexSubImage2D
-            args = struct.unpack('<5I', cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 20))
-            assert args[:4]==(480, 320, 0x1907, 0x8363)
-            uploads.append(bytes(cpu.mem_read(args[4], PIXELS*2)))
-        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    def notify(cpu, pc):
+        notifications.append((pc, cpu.reg_read(UC_ARM_REG_R0)))
+        if pc==0x18709c:
+            arm_audio.append((frame, *(cpu.reg_read(UC_ARM_REG_R0+i) for i in range(3))))
+        elif pc==0x187058:
+            arm_audio.append((frame, -1, 0, 0))
+        elif pc==0x187010:
+            vibrations.append(frame)
 
     def replay(arm, set_clock, callbacks, disk):
         nonlocal frame
-        for pc in GLES | ANDROID:
-            arm.hook(pc, callback)
         dll.bs2_program_set_sound(program, on_sound, None)
         assert dll.bs2_program_start(program, 480, 320)==0
-        arm.call(0x1862d4, 0, 0, 480, 320)
-        arm.call(0x1867a8, 0, 0, 480, 320)
+        start_display(arm, notify, uploads)
         blank = bytes(PIXELS*2)
         for frame in range(frames):
             now = EPOCH_MS + 55*frame
