@@ -4,7 +4,7 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from test_boot import EPOCH_MS, Profile, reference
+from test_boot import Profile, points
 from test_modes import goals, run_replays
 from test_season import main as run_season
 from test_tournament import ninth
@@ -12,17 +12,6 @@ from test_tournament import ninth
 SEASON = b'game_s.sav'
 BRACKET = b'game_t.sav'
 REOPEN = {150:(240,110)}
-
-
-def points(apk, image, saved, amount):
-    """Check the persisted balance through the original option reader."""
-    def check(arm, *unused):
-        options = arm.call(0x17ee70, arm.word(0x1fb7e0))
-        assert options
-        actual = arm.call(0xd5650, options)  # GetGPoint
-        assert actual==amount, (actual, amount)
-
-    reference(apk, image, saved.contents(), EPOCH_MS, 0, check)
 
 
 def chance(start, last, speed=False):

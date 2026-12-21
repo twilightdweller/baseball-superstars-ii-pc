@@ -95,6 +95,7 @@ def pack_resources(apk):
             pack.write(path)
             pack.write(archive.read(asset))
     python('audio', 'tools/pack_audio.py', apk, WORK / 'program-audio.bin')
+    python('points', 'tools/pack_points.py', apk, WORK / 'points_menu.inc')
 
 
 def compile_game(apk, env, tests):
@@ -117,7 +118,7 @@ def compile_game(apk, env, tests):
 
     def link(output, sources, extra=(), libraries=()):
         dll = output.endswith('.dll')
-        flags = ['/nologo', '/std:c11', '/O2', '/W4', '/WX', '/MT', '/I' + str(ROOT / 'src')]
+        flags = ['/nologo', '/std:c11', '/O2', '/W4', '/WX', '/MT', '/I' + str(ROOT / 'src'), '/I.']
         paths = [ROOT / s for s in sources]
         options = list(libraries)
         if dll:
@@ -148,6 +149,7 @@ def verify(apk, modes):
     python('test-profile', 'tests/test_profile.py', WORK)
     for name in ('program', 'rosters', 'boot'):
         python('test-' + name, f'tests/test_{name}.py', *inputs)
+    python('test-points', 'tests/test_points.py', apk, WORK, WORK / GAME)
     jobs = [
         ('test-window', 'tests/test_window.py', *inputs, WORK / GAME),
         ('test-display', 'tests/test_display.py', *inputs),
@@ -168,7 +170,7 @@ def main():
                         help='Path to your matching APK.')
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument('--verify', action='store_true',
-                        help='Also test startup, sound, saves, Exhibition and the standalone executable.')
+                        help='Also test startup, sound, saves, G Points, Exhibition and the standalone executable.')
     checks.add_argument('--verify-modes', action='store_true',
                         help='Run all verification including the longer progression replays.')
     args = parser.parse_args()

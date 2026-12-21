@@ -248,6 +248,17 @@ def reference(apk, image, previous, milliseconds, locale, replay=None):
     return disk, registers, expected, events
 
 
+def points(apk, image, saved, amount):
+    """Check the persisted balance through the original option reader."""
+    def check(arm, *unused):
+        options = arm.call(0x17ee70, arm.word(0x1fb7e0))
+        assert options
+        actual = arm.call(0xd5650, options)  # GetGPoint
+        assert actual==amount, (actual, amount)
+
+    reference(apk, image, saved.contents(), EPOCH_MS, 0, check)
+
+
 def arithmetic(apk, dll, image, files):
     arm = ArmReference(BytesIO(apk.read('lib/armeabi/libgameDSO.so')))
     cpu = arm.cpu

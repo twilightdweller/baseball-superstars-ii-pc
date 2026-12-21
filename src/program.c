@@ -1,4 +1,5 @@
 #include "program.h"
+#include "points.h"
 #include <stdio.h>
 #include <time.h>
 
@@ -17,6 +18,7 @@ struct BS2Program {
     unsigned allocated,sequence,speed,ui,reads,writes,width,height;
     uint32_t upload;
     int resized,drawn,offline_request;
+    const PointButton *pressed;
     uint64_t ms,revision;
     uint64_t deadline;
     uint32_t timer_id,timer_stamp;
@@ -270,7 +272,9 @@ int program_service(Machine *m,RuntimePlatform *platform){
     }
     case 0x77634:case 0x7779c:r[0]=transfer(m,p,pc==0x77634);break;
     case 0x186aa8:p->speed=a;r[0]=0;break;
-    case 0x1880f8:p->ui=a;r[0]=0;break;
+    case 0x1880f8:
+        if(p->ui!=a)p->pressed=NULL;
+        p->ui=a;r[0]=0;break;
     case 0x187144: /* NexusGLActivity.OnAsyncTimerSet(delay, id, stamp) */
         p->deadline=p->ms+a;
         p->timer_id=b;p->timer_stamp=n;
@@ -351,15 +355,18 @@ int bs2_program_start(BS2Program *p,unsigned width,unsigned height){
 }
 /* Deliver Android callbacks between JNI calls, never from within the
    translated renderer. The game validates the timer's cancellation stamp. */
+static int dismiss_overlay(BS2Program *p,Machine *m,unsigned reply){
+    p->ui=14;
+    m->r[3]=reply;
+    SW(GUEST_STACK,0);SW(GUEST_STACK+4,0);
+    call(p->context,0x186030,0,0,41);
+    return !m->failed && m->r[13]==GUEST_STACK;
+}
 static int callbacks(BS2Program *p,Machine *m){
     if(p->ui==36 || p->ui==37){
         /* ReplyComponent's second button declines the Android store review.
            Leaving this invisible overlay active blocks all management taps. */
-        p->ui=14;
-        m->r[3]=2;
-        SW(GUEST_STACK,0);SW(GUEST_STACK+4,0);
-        call(p->context,0x186030,0,0,41);
-        if(m->failed || m->r[13]!=GUEST_STACK)return 0;
+        if(!dismiss_overlay(p,m,2))return 0;
     }
     if(p->deadline && p->ms>=p->deadline){
         p->deadline=0;
@@ -389,7 +396,31 @@ int bs2_program_render(BS2Program *p,uint64_t ms,uint16_t *pixels,size_t count){
     call(p->context,0x1876b8,0,0,0); /* NativeRender */
     if(m->failed || m->r[13]!=GUEST_STACK || !p->drawn || !p->upload)return -1;
     memcpy(pixels,m->memory+p->upload,480*320*2);
+    if(points_open(p->ui))points_draw(pixels,p->pressed,p->ui);
     return 0;
+}
+/* A local grant uses the game's balance cap and option serializer. No
+   purchase request, receipt, or network event is involved. */
+static int points_touch(BS2Program *p,Machine *m,unsigned event,unsigned x,unsigned y){
+    const PointButton *button=points_hit(x,y);
+    if(event==BS2_TOUCH_DOWN){p->pressed=button;return 0;}
+    if(!button || button!=p->pressed){p->pressed=NULL;return 0;}
+    if(event!=BS2_TOUCH_UP)return 0;
+    p->pressed=NULL;
+    unsigned reply=p->ui>=34?3:2;
+    if(button->amount){
+        uint32_t manager=W(0x1fb7e0);
+        if(!manager)return -1;
+        uint32_t options=call(p->context,0x17ee70,manager,0,0); /* GetOption */
+        if(!options || m->failed || m->r[13]!=GUEST_STACK)return -1;
+        call(p->context,0xd56b8,options,button->amount,0); /* AddGPoint */
+        if(m->failed || m->r[13]!=GUEST_STACK)return -1;
+        if(call(p->context,0x1828c0,manager,0,0)!=1 || m->failed ||
+           m->r[13]!=GUEST_STACK)return -1; /* SaveOption */
+    }
+    /* Dismiss like the original component's Back button. The main-menu
+       shop and the balance shortcut return to different controllers. */
+    return dismiss_overlay(p,m,reply)?0:-1;
 }
 /* UIFullTouch passes (event, x, y, pointerID) through the renderer queue.
    The last two arguments follow the JNI pair and r2/r3 on the guest stack. */
@@ -398,6 +429,7 @@ int bs2_program_touch(BS2Program *p,unsigned event,unsigned x,unsigned y){
        x>=p->width || y>=p->height)return -1;
     Machine *m=runtime_machine(p->context);
     if(m->failed)return -1;
+    if(points_open(p->ui))return points_touch(p,m,event,x,y);
     m->r[3]=x;
     SW(GUEST_STACK,y);
     SW(GUEST_STACK+4,0);

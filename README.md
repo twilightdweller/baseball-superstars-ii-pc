@@ -27,6 +27,7 @@ Use the left mouse button for the original touchscreen controls. Click a mode to
 - To **bat**, click the bat button at the lower right to swing.
 - To **pitch**, choose a pitch, click the enlarged plate to aim and click the yellow ring to stop the meter.
 - To **enter a name**, click the name box in Season or My League. Repeated clicks on a letter group cycle through the letters. The bent arrow accepts the name.
+- To **add G Points**, click the balance at the top right or open **G Points Shop**. Select 3,000, 17,500, 40,000, 135,000 or 250,000 to add that amount to your local profile for free. The game caps the balance at 999,999. **Back** closes the panel without adding points.
 
 | Key | Action |
 | --- | --- |
@@ -41,7 +42,7 @@ The game saves at its own checkpoints. To resume, select the same mode and role.
 
 In Season, select **Season** again to resume the schedule or playoff bracket. Some achievement rewards appear when you next visit the main menu. In Tournament, both GBC and International League resume the saved matchup. Winning the title or being eliminated clears the bracket and keeps your earned G Points. If an older build stopped on the International League title, reopen Tournament and confirm the saved victory to collect the reward.
 
-If My League offers Hall of Fame registration at retirement, it costs **30,000 G Points**. The ending bonus counts toward the fee. After registering, dismiss the unlock notice and let the game return to the menu before closing it. The registered player can enter Mission Mode. Registered batters can also enter Homerun Race.
+If My League offers Hall of Fame registration at retirement, it costs **30,000 G Points**. The ending bonus counts toward the fee. If you need more points, select **Yes** to go to the store, choose an amount, then click the stadium scene to return to the registration prompt. After registering, dismiss the unlock notice and let the game return to the menu before closing it. The registered player can enter Mission Mode. Registered batters can also enter Homerun Race.
 
 Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Replacing the executable keeps your saves. To back up progress or move it to another PC, close the game and copy both `profile-0.dat` and `profile-1.dat` if present. They are two generations of one profile. Only one running game can use a profile at a time.
 
@@ -56,10 +57,16 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 | Homerun Race | Ten attempts with a registered My League batter, results and earned points after a restart |
 | Mission | First mission with each registered My League player. A separate pitching win unlocks the next mission and saves the reward. |
 
-The Season run starts from a blank profile and earns access to All Stars through play. The late My League and Tournament tests use the game's simulator. The retirement tests prepare year-ten statistics and a starting balance, then register each player through the game's own menus. Full careers, playing every inning of Tournament and reaching the bottom of the ninth or extra innings in Exhibition remain unverified. Online Match, purchases and downloadable events are unavailable.
+The Season run starts from a blank profile and earns access to All Stars through play. The late My League and Tournament tests use the game's simulator. The retirement tests prepare year-ten statistics and a starting balance, then register each player through the game's own menus. Full careers, playing every inning of Tournament and reaching the bottom of the ninth or extra innings in Exhibition remain unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
 
 ## Development
 
-`src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library. See [checkpoint 42](docs/CHECKPOINT-42.md) for International League, [checkpoint 41](docs/CHECKPOINT-41.md) for retirement and Hall of Fame registration, [checkpoint 40](docs/CHECKPOINT-40.md) for Season, My League and GBC, and [checkpoint 39](docs/CHECKPOINT-39.md) for Exhibition and performance measurements.
+`src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
+
+- [Checkpoint 43](docs/CHECKPOINT-43.md) covers the offline G Points shop.
+- [Checkpoint 42](docs/CHECKPOINT-42.md) covers International League.
+- [Checkpoint 41](docs/CHECKPOINT-41.md) covers retirement and Hall of Fame registration.
+- [Checkpoint 40](docs/CHECKPOINT-40.md) covers Season, My League and GBC.
+- [Checkpoint 39](docs/CHECKPOINT-39.md) covers Exhibition and performance measurements.
 
 Keep the APK and local builds private. The repository provides the code for building the game. The executable includes resources from your copy of the APK.

@@ -1,5 +1,6 @@
 """Exercise the actual Win32 mouse and display path in a private test window."""
 import ctypes as C
+from contextlib import contextmanager
 import os
 import tempfile
 from ctypes import wintypes as W
@@ -79,11 +80,8 @@ def find(process):
     return hits[0] if hits else None
 
 
-def check(exe, expected, directory, resume=False):
-    if not resume:
-        # Force the first commit to fail without filling a real disk.
-        blocked = Path(directory)/'profile.tmp'
-        blocked.mkdir()
+@contextmanager
+def game_window(exe, directory):
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 0
@@ -101,6 +99,19 @@ def check(exe, expected, directory, resume=False):
         assert ui.SetWindowPos(hwnd, None, -16300, -16300, 0, 0, 0x55)
         assert ui.GetClassLongPtrW(hwnd, -14), 'Missing application icon'
         capture(hwnd)  # Establish a 480 by 320 client.
+        yield process, hwnd
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+def check(exe, expected, directory, resume=False):
+    if not resume:
+        # Force the first commit to fail without filling a real disk.
+        blocked = Path(directory)/'profile.tmp'
+        blocked.mkdir()
+    with game_window(exe, directory) as (process, hwnd):
 
         def status():
             assert process.poll() is None
@@ -188,10 +199,6 @@ def check(exe, expected, directory, resume=False):
         ui.SendMessageW(hwnd, 0x100, 0x1b, 0)
         assert process.wait(timeout=10)==0
         print('Mouse navigation, restart and exit passed.')
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
 
 
 if __name__=='__main__':

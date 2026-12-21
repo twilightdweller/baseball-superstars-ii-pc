@@ -23,7 +23,7 @@ BS2Program *bs2_program_open(const void *image,size_t size,const RuntimeResource
 void bs2_program_close(BS2Program *program);
 void bs2_program_set_sound(BS2Program *program,BS2Sound sound,void *user);
 int bs2_program_start(BS2Program *program,unsigned width,unsigned height);
-/* Copy the game's RGB565 upload before OpenGL presentation. */
+/* Copy the RGB565 upload with any active Windows points panel. */
 int bs2_program_render(BS2Program *program,uint64_t milliseconds,uint16_t *pixels,size_t count);
 enum { BS2_TOUCH_DOWN=23, BS2_TOUCH_UP=24, BS2_TOUCH_MOVE=25 };
 int bs2_program_touch(BS2Program *program,unsigned event,unsigned x,unsigned y);
