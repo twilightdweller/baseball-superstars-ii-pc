@@ -263,6 +263,27 @@ def write_translation(output, data, pages, funcs, names):
     return len(jumps)
 
 
+def size_tournament_notice(pages):
+    """Give the tournament reward its own full formatter-sized stack slot."""
+    # In the supported build this local starts at SP+40 and ends at SP+140.
+    # The English championship notification requires 110 bytes including NUL.
+    # Keep the same alignment, other locals and stack checks. Move the saved
+    # guard up by the same amount as the frame grows on entry and return.
+    extra = (1024 - 100 + 7) & ~7  # format_text in program.c
+    layout = {
+        0x13a4f4: ('r[13]-=148u;', f'r[13]-={148+extra}u;'),
+        0x13a502: ('SW(r[13]+140u,r[3]);', f'SW(r[13]+{140+extra}u,r[3]);'),
+        0x13a604: ('r[2]=W(r[13]+140u);', f'r[2]=W(r[13]+{140+extra}u);'),
+        0x13a60e: ('r[13]+=148u;', f'r[13]+={148+extra}u;'),
+    }
+    if pages[0x13a8d8>>8].get(0x13a8d8)!='r[1]=r[13]+40u;':
+        raise ValueError('Unexpected tournament notification destination')
+    for pc, (original, replacement) in layout.items():
+        if pages[pc>>8].get(pc)!=original:
+            raise ValueError(f'Unexpected tournament stack layout at {pc:#x}')
+        pages[pc>>8][pc] = replacement
+
+
 def generate(archive, directory):
     raw=archive.read('lib/armeabi/libgameDSO.so')
     elf=ELFFile(BytesIO(raw))
@@ -312,6 +333,7 @@ def generate(archive, directory):
             pc+=4 if h>>11==0x1e else 2
     for a in adapters:
         pages[a>>8][a]=thunk(data,a,funcs)
+    size_tournament_notice(pages)
     translated=set(funcs)|adapters
     report={name:{'functions_added':len(group),'blocks_added':0,
                   'entries':[hex(a) for a in sorted(group)]}

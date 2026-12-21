@@ -7,7 +7,8 @@ from pathlib import Path
 import struct
 import zipfile
 
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
+                               UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R8, UC_ARM_REG_SP)
 from test_boot import EPOCH_MS, HOST, Profile, load_dll, reference, resources
 
 
@@ -61,6 +62,18 @@ def exhibition(fastballs=False):
 
 def start_display(arm, notify=None, uploads=None):
     """Start the original renderer, optionally observing its platform calls."""
+    def tournament_notice(cpu, pc, size, unused):
+        # The APK's English title notice outgrows its 100-byte destination.
+        # Independently give only an oversized ARM message scratch space in
+        # the test host. The Windows translation uses a larger local instead.
+        fmt = bytes(cpu.mem_read(cpu.reg_read(UC_ARM_REG_R1), 256)).split(b'\0', 1)[0]
+        amount = cpu.reg_read(UC_ARM_REG_R2)
+        required = len(fmt % amount) + 1
+        if required>100:
+            assert required<=1024
+            assert cpu.reg_read(UC_ARM_REG_R8)==cpu.reg_read(UC_ARM_REG_SP)+40
+            cpu.reg_write(UC_ARM_REG_R8, 0x380400)  # reserved below CALENDAR
+
     def callback(cpu, pc, size, unused):
         if pc in ANDROID:
             if notify is not None:
@@ -77,6 +90,7 @@ def start_display(arm, notify=None, uploads=None):
 
     for pc in GLES | ANDROID:
         arm.hook(pc, callback)
+    arm.hook(0x13a90e, tournament_notice)  # destination of MC_knlSprintk
     arm.call(0x1862d4, 0, 0, 480, 320)
     arm.call(0x1867a8, 0, 0, 480, 320)
 

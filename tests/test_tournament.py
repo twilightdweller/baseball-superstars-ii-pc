@@ -14,7 +14,7 @@ def ninth(apk, image, saved, delay, side, score):
 
     Use the game's own simulation, team objects and serializer. Each round
     starts with the matchup actually saved by the preceding menu or win.
-    The chosen clock offsets give the Dragons a lead to defend.
+    The chosen clock offsets give the player's team a lead to defend.
     """
     def prepare(arm, set_clock, callbacks, disk):
         manager = arm.word(0x1fb7e0)

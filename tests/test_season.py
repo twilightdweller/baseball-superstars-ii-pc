@@ -175,6 +175,8 @@ def main(apk, directory, arm):
         for task in pending:
             task.result()
     print(f'Season passed across {frames_seen} frames and {taps_seen} taps.')
+    # Independent copies for the two International League routes.
+    return profile, team
 
 
 if __name__=='__main__':
