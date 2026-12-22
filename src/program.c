@@ -16,7 +16,7 @@ struct BS2Program {
     Stream streams[MAX_STREAMS];
     Block blocks[MAX_BLOCKS];
     unsigned allocated,sequence,speed,ui,reads,writes,width,height;
-    uint32_t upload;
+    uint32_t upload,local_item;
     int resized,drawn,offline_request;
     const PointButton *pressed;
     uint64_t ms,revision;
@@ -272,6 +272,38 @@ int program_service(Machine *m,RuntimePlatform *platform){
     }
     case 0x77634:case 0x7779c:r[0]=transfer(m,p,pc==0x77634);break;
     case 0x186aa8:p->speed=a;r[0]=0;break;
+    case 0x103f9c:{ /* DrawPaidItemShop, English Windows build */
+        /* DrawItemList assembles each price from a four-byte prefix and a
+           shared suffix. Keep the original font, alignment and descriptions. */
+        static const char prices[12]="Free" "Free";
+        if(W(0x10337c)){
+            memcpy(m->memory+0x103374,prices,sizeof prices);
+            copy_string(m,0x1cce88,"!CItem unlocked.");
+            copy_string(m,0x1cce48,"Item already unlocked.");
+        }
+        return 0;
+    }
+    case 0x14610a:case 0x13b69e:
+        /* A touch selected another valid icon. Use the same activation key
+           as a tap on the current icon, including the ownership checks. */
+        SW(r[5]+48,(uint32_t)-5);
+        return 0;
+    case 0x1198a4: /* ModeUiMgr::RunBuyPaidItem -> SendBuyItemLog */
+        if(r[14]!=0xfb391)return 0;
+        /* The controller already checked ownership and mapped the slot to
+           an item. Return through its epilogue without opening Android UI 9. */
+        p->local_item=b>=5 && b<=14?b:0;
+        r[14]=0xfb3ab;
+        break;
+    case 0x1460f2: /* My League, returning from CheckPaidItem */
+    case 0x13b686: /* Season */
+        if(!p->local_item)return 0;
+        /* Continue in this same handler at the local apply and popup path
+           (key 97). No transaction, network request or deferred input. */
+        if(W(W(r[5]+96)+340)!=p->local_item){fault(m,pc);break;}
+        p->local_item=0;
+        r[14]=pc==0x1460f2?0x1460b1:0x13b645;
+        break;
     case 0x1880f8:
         if(p->ui!=a)p->pressed=NULL;
         p->ui=a;r[0]=0;break;

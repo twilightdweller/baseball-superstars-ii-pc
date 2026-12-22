@@ -151,6 +151,7 @@ def verify(apk, modes):
         python('test-' + name, f'tests/test_{name}.py', *inputs)
     python('test-points', 'tests/test_points.py', apk, WORK, WORK / GAME)
     jobs = [
+        ('test-unlocks', 'tests/test_unlocks.py', apk, WORK),
         ('test-window', 'tests/test_window.py', *inputs, WORK / GAME),
         ('test-display', 'tests/test_display.py', *inputs),
         ('test-fastballs', 'tests/test_display.py', *inputs, '--fastballs'),
@@ -170,7 +171,7 @@ def main():
                         help='Path to your matching APK.')
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument('--verify', action='store_true',
-                        help='Also test startup, sound, saves, G Points, Exhibition and the standalone executable.')
+                        help='Also test startup, sound, saves, G Points, item unlocks, Exhibition and the standalone executable.')
     checks.add_argument('--verify-modes', action='store_true',
                         help='Run all verification including the longer progression replays.')
     args = parser.parse_args()

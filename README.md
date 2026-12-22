@@ -29,6 +29,7 @@ Use the left mouse button for the original touchscreen controls. Click a mode to
 - To **pitch**, choose a pitch, click the enlarged plate to aim and click the yellow ring to stop the meter.
 - To **enter a name**, click the name box in Season or My League. Repeated clicks on a letter group cycle through the letters. The bent arrow accepts the name.
 - To **add G Points**, click the balance at the top right or open **G Points Shop**. Select 3,000, 17,500, 40,000, 135,000 or 250,000 to add that amount to your local profile for free. The game caps the balance at 999,999. **Back** closes the panel without adding points.
+- For **one-time unlocks** in My League or Season, open **Item** and then **Special Item**. Click an icon once to unlock it for free. Heroes and Agent apply across modes. Other items belong to the current career or Season save. The separate **G Point Item** shop still spends G Points.
 
 | Key | Action |
 | --- | --- |
@@ -52,7 +53,7 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 | Mode | Verified so far |
 | --- | --- |
 | Exhibition | A complete game with manual controls, pitcher changes and saved rewards. Auto Play covers the bottom of the ninth and extra innings through the twelfth, including a tenth-inning restart and manual finish. |
-| My League | Both roles through their first scheduled game and reload. Test profiles cover the batter's second year, discharge, retirement and Hall of Fame registration for both roles. |
+| My League | Both roles through all 45 first-year games, contract renewal, year-two objectives and restart. The batter also played five postseason games. Separate tests cover discharge, retirement and Hall of Fame registration. |
 | Season | All 45 games in Chance Play, a seven-game championship, the All Stars unlock, an International League title, an 11-inning elimination and year two with saved rewards |
 | Tournament | Full GBC and International League opening games through elimination, ninth-inning saves and retained rewards. Separate late-game tests cover both titles, resuming in the tenth and unlocking Venezuela. |
 | Homerun Race | Ten attempts with a registered My League batter, results and earned points after a restart |
@@ -64,6 +65,7 @@ The Season run starts from a blank profile and earns access to All Stars through
 
 `src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
 
+- [Checkpoint 45](docs/CHECKPOINT-45.md) covers free Special Items and both My League careers through year one.
 - [Checkpoint 44](docs/CHECKPOINT-44.md) covers Exhibition extra innings and complete Tournament opening games.
 - [Checkpoint 43](docs/CHECKPOINT-43.md) covers the offline G Points shop.
 - [Checkpoint 42](docs/CHECKPOINT-42.md) covers International League.
