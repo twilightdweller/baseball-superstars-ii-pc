@@ -38,6 +38,14 @@ int bs2_test_arithmetic(BS2Program *p,uint32_t pc,uint32_t *words){
     return m->failed?-1:0;
 }
 
+/* Used by the input driver only. Consume one frame's entry hits without
+   modifying the game's memory or the separate ARM comparison run. */
+void bs2_test_take_coverage(BS2Program *p,uint8_t *visited){
+    Machine *m=runtime_machine(program_context(p));
+    memcpy(visited,m->coverage,PROGRAM_COVERAGE_SIZE);
+    memset(m->coverage,0,PROGRAM_COVERAGE_SIZE);
+}
+
 const uint8_t *bs2_test_snapshot(BS2Program *p,uint32_t *regs,uint8_t *visited){
     Machine *m=runtime_machine(program_context(p));
     memcpy(regs,m->r,15*sizeof(uint32_t));

@@ -24,6 +24,7 @@ The first build compiles the entire translated game. Later builds reuse the comp
 Use the left mouse button for the original touchscreen controls. Click a mode to center it, then click the highlighted name to open it.
 
 - To start **Exhibition**, choose **New Game**, select both teams and use the lower-right arrow to advance. Click the field to dismiss introductions.
+- To simulate part of an **Exhibition** game, choose **Menu** and then **Auto Play**. It costs 100 G Points. Use the arrows to adjust the speed. To take over or save your place, click **Stop**, confirm **Yes** and wait for the field to return before closing the game.
 - To **bat**, click the bat button at the lower right to swing.
 - To **pitch**, choose a pitch, click the enlarged plate to aim and click the yellow ring to stop the meter.
 - To **enter a name**, click the name box in Season or My League. Repeated clicks on a letter group cycle through the letters. The bent arrow accepts the name.
@@ -50,19 +51,20 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 
 | Mode | Verified so far |
 | --- | --- |
-| Exhibition | A complete game through the top of the ninth, with batting, pitching, fielding, pitcher changes, saves, final results and earned G Points after a restart |
+| Exhibition | A complete game with manual controls, pitcher changes and saved rewards. Auto Play covers the bottom of the ninth and extra innings through the twelfth, including a tenth-inning restart and manual finish. |
 | My League | Both roles through their first scheduled game and reload. Test profiles cover the batter's second year, discharge, retirement and Hall of Fame registration for both roles. |
 | Season | All 45 games in Chance Play, a seven-game championship, the All Stars unlock, an International League title, an 11-inning elimination and year two with saved rewards |
-| Tournament | Ninth-inning tests cover all three rounds of GBC and International League, elimination, both titles and saved rewards. International League also covers resuming in the tenth and unlocking Venezuela. |
+| Tournament | Full GBC and International League opening games through elimination, ninth-inning saves and retained rewards. Separate late-game tests cover both titles, resuming in the tenth and unlocking Venezuela. |
 | Homerun Race | Ten attempts with a registered My League batter, results and earned points after a restart |
 | Mission | First mission with each registered My League player. A separate pitching win unlocks the next mission and saves the reward. |
 
-The Season run starts from a blank profile and earns access to All Stars through play. The late My League and Tournament tests use the game's simulator. The retirement tests prepare year-ten statistics and a starting balance, then register each player through the game's own menus. Full careers, playing every inning of Tournament and reaching the bottom of the ninth or extra innings in Exhibition remain unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
+The Season run starts from a blank profile and earns access to All Stars through play. The Tournament title tests use the game's simulator to reach the ninth inning of each round. The retirement tests prepare year-ten statistics and a starting balance, then register each player through the game's own menus. Full My League careers and winning a Tournament by playing every inning remain unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
 
 ## Development
 
 `src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
 
+- [Checkpoint 44](docs/CHECKPOINT-44.md) covers Exhibition extra innings and complete Tournament opening games.
 - [Checkpoint 43](docs/CHECKPOINT-43.md) covers the offline G Points shop.
 - [Checkpoint 42](docs/CHECKPOINT-42.md) covers International League.
 - [Checkpoint 41](docs/CHECKPOINT-41.md) covers retirement and Hall of Fame registration.
