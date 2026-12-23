@@ -57,16 +57,17 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 | Exhibition | A complete game with manual controls, pitcher changes and saved rewards. Auto Play covers the bottom of the ninth and extra innings through the twelfth, including a tenth-inning restart and manual finish. |
 | My League | Both roles from a new profile through 11 seasons, retirement and Hall of Fame registration. Each played 495 scheduled games. The batter also played five postseason games. |
 | Season | All 45 games in Chance Play, a seven-game championship, the All Stars unlock, an International League title, an 11-inning elimination and year two with saved rewards |
-| Tournament | Full GBC and International League opening games through elimination, ninth-inning saves and retained rewards. Separate late-game tests cover both titles, resuming in the tenth and unlocking Venezuela. |
+| Tournament | GBC title through every inning, including a ten-inning semifinal and a restart after the final. Both competitions also cover elimination and ninth-inning saves. A separate International League title test covers the Venezuela unlock. |
 | Homerun Race | Ten attempts with a registered My League batter, results and earned points after a restart |
 | Mission | Two batting wins and one pitching win. Both paths reopen with the next mission unlocked and the earned points saved. |
 
-The Season run starts from a blank profile and earns access to All Stars through play. The Tournament title tests use the game's simulator to reach the ninth inning of each round. The My League careers use the free G Points menu twice each. Both players accepted five offers to continue before retiring. A shorter retirement test also covers an earlier ending with prepared statistics. Winning a Tournament by playing every inning remains unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
+The Season run starts from a blank profile and earns access to All Stars through play. The GBC run reopens at inning breaks and uses regular batting, pitching and substitution controls. The International League title test uses the game's simulator to reach the ninth inning of each round. The My League careers use the free G Points menu twice each. Both players accepted five offers to continue before retiring. A shorter retirement test also covers an earlier ending with prepared statistics. Winning International League by playing every inning remains unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
 
 ## Development
 
 `src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
 
+- [Checkpoint 47](docs/CHECKPOINT-47.md) covers a full GBC championship, three series bonuses and a new tournament after restart.
 - [Checkpoint 46](docs/CHECKPOINT-46.md) covers both My League careers, annual test saves and Mission progress.
 - [Checkpoint 45](docs/CHECKPOINT-45.md) covers free Special Items and both My League careers through year one.
 - [Checkpoint 44](docs/CHECKPOINT-44.md) covers Exhibition extra innings and complete Tournament opening games.

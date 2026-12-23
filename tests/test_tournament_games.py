@@ -20,7 +20,8 @@ BOARD, PLAYER, SELECT, AIM, PITCH, RESULT = 0x1773e0, 0x17d7b8, 0x17d75c, 0x17d5
 HANDLERS = (BOARD, PLAYER, SELECT, AIM, PITCH, RESULT)
 
 
-def game(dll, image, files, saved, opening, start, home, boards, result, digest):
+def game(dll, image, files, saved, opening, start, home, boards, result, digest,
+         *, swing=23, plan=CORNERS, relief=None, last_inning=False):
     """Drive one game without changing guest memory. Record the taps for independent replay."""
     dll.bs2_test_take_coverage.argtypes = [C.c_void_p, C.c_void_p]
     dll.bs2_test_take_coverage.restype = None
@@ -33,6 +34,7 @@ def game(dll, image, files, saved, opening, start, home, boards, result, digest)
     last = max(taps)
     entered = 0
     ninth = None
+    replaced = False
 
     def tap(i, xy):
         nonlocal last
@@ -65,15 +67,16 @@ def game(dll, image, files, saved, opening, start, home, boards, result, digest)
                 entered, previous = n, draw
                 if draw==BOARD:
                     half += 1
-                    if half==len(boards)+1:
-                        assert n==result-24, ('unexpected final scoreboard', n)
-                    elif half:
-                        assert n in boards, ('unexpected scoreboard', n, half)
-                        screens[n] = hashlib.sha256(pixels).hexdigest()[:16]
-                        assert screens[n]==boards[n], (n, screens[n])
+                    if boards is not None and half:
+                        if half==len(boards)+1:
+                            assert n==result-24, ('unexpected final scoreboard', n)
+                        else:
+                            assert n in boards, ('unexpected scoreboard', n, half)
+                            screens[n] = hashlib.sha256(pixels).hexdigest()[:16]
+                            assert screens[n]==boards[n], (n, screens[n])
                     if half==16:
                         ninth = snapshot()
-                    if half%2==0 and half<=16:
+                    if boards is not None and half%2==0 and half<=16:
                         print(f'Inning {half//2+1} at frame {n}', flush=True)
             age = n-entered
             if n<=last+1:
@@ -81,18 +84,32 @@ def game(dll, image, files, saved, opening, start, home, boards, result, digest)
             if draw in (BOARD, PLAYER) and age%18==10:
                 tap(n, (225,156))
             elif draw==SELECT and half%2!=home and age%29==5:
-                button, aim, delay = CORNERS[pitches%len(CORNERS)]
+                if relief is not None and not replaced:
+                    tap(n, (373,16))  # Time, then select and confirm a reliever.
+                    tap(n+20, (162,relief))
+                    tap(n+32, (162,relief))
+                    replaced = True
+                    continue
+                button, aim, delay = plan[pitches%len(plan)]
                 tap(n, button)
                 tap(n+14, aim)
                 tap(n+14+delay, (241,145))
                 pitches += 1
             elif draw==AIM and age>30 and age%17==1:
                 tap(n, (235,142))
-            elif draw==PITCH and half%2==home and age==23:
+            elif draw==PITCH and half%2==home and age==swing:
                 tap(n, (430,263))
-        assert previous==RESULT and ninth is not None and screens==boards and half==len(boards)+1
+        if boards is None:
+            if last_inning:
+                assert previous==RESULT and age==12 and half>=1
+            else:
+                assert previous==BOARD and age==6 and half==2
+            assert replaced==(relief is not None)
+        else:
+            assert previous==RESULT and ninth is not None and screens==boards and half==len(boards)+1
         screens[result] = hashlib.sha256(pixels).hexdigest()[:16]
-        assert screens[result]==digest, (result, screens[result])
+        if boards is not None:
+            assert screens[result]==digest, (result, screens[result])
         return snapshot(), ninth, taps, screens
     finally:
         dll.bs2_program_close(program)
