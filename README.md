@@ -44,6 +44,8 @@ The game saves at its own checkpoints. To resume, select the same mode and role.
 
 In Season, select **Season** again to resume the schedule or playoff bracket. Some achievement rewards appear when you next visit the main menu. In Tournament, both GBC and International League resume the saved matchup. Winning the title or being eliminated clears the bracket and keeps your earned G Points. If an older build stopped on the International League title, reopen Tournament and confirm the saved victory to collect the reward.
 
+In My League, a dismissal can come with an offer to continue for **10,000 G Points**. If you need points, choose **Yes** to visit the store, select an amount, then click the stadium and confirm the offer. Declining ends that career. The offer can appear again in later years.
+
 If My League offers Hall of Fame registration at retirement, it costs **30,000 G Points**. The ending bonus counts toward the fee. If you need more points, select **Yes** to go to the store, choose an amount, then click the stadium scene to return to the registration prompt. After registering, dismiss the unlock notice and let the game return to the menu before closing it. The registered player can enter Mission Mode. Registered batters can also enter Homerun Race.
 
 Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Replacing the executable keeps your saves. To back up progress or move it to another PC, close the game and copy both `profile-0.dat` and `profile-1.dat` if present. They are two generations of one profile. Only one running game can use a profile at a time.
@@ -53,18 +55,19 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 | Mode | Verified so far |
 | --- | --- |
 | Exhibition | A complete game with manual controls, pitcher changes and saved rewards. Auto Play covers the bottom of the ninth and extra innings through the twelfth, including a tenth-inning restart and manual finish. |
-| My League | Both roles through all 45 first-year games, contract renewal, year-two objectives and restart. The batter also played five postseason games. Separate tests cover discharge, retirement and Hall of Fame registration. |
+| My League | Both roles from a new profile through 11 seasons, retirement and Hall of Fame registration. Each played 495 scheduled games. The batter also played five postseason games. |
 | Season | All 45 games in Chance Play, a seven-game championship, the All Stars unlock, an International League title, an 11-inning elimination and year two with saved rewards |
 | Tournament | Full GBC and International League opening games through elimination, ninth-inning saves and retained rewards. Separate late-game tests cover both titles, resuming in the tenth and unlocking Venezuela. |
 | Homerun Race | Ten attempts with a registered My League batter, results and earned points after a restart |
-| Mission | First mission with each registered My League player. A separate pitching win unlocks the next mission and saves the reward. |
+| Mission | Two batting wins and one pitching win. Both paths reopen with the next mission unlocked and the earned points saved. |
 
-The Season run starts from a blank profile and earns access to All Stars through play. The Tournament title tests use the game's simulator to reach the ninth inning of each round. The retirement tests prepare year-ten statistics and a starting balance, then register each player through the game's own menus. Full My League careers and winning a Tournament by playing every inning remain unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
+The Season run starts from a blank profile and earns access to All Stars through play. The Tournament title tests use the game's simulator to reach the ninth inning of each round. The My League careers use the free G Points menu twice each. Both players accepted five offers to continue before retiring. A shorter retirement test also covers an earlier ending with prepared statistics. Winning a Tournament by playing every inning remains unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
 
 ## Development
 
 `src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
 
+- [Checkpoint 46](docs/CHECKPOINT-46.md) covers both My League careers, annual test saves and Mission progress.
 - [Checkpoint 45](docs/CHECKPOINT-45.md) covers free Special Items and both My League careers through year one.
 - [Checkpoint 44](docs/CHECKPOINT-44.md) covers Exhibition extra innings and complete Tournament opening games.
 - [Checkpoint 43](docs/CHECKPOINT-43.md) covers the offline G Points shop.

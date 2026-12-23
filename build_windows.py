@@ -121,6 +121,8 @@ def compile_game(apk, env, tests):
         flags = ['/nologo', '/std:c11', '/O2', '/W4', '/WX', '/MT', '/I' + str(ROOT / 'src'), '/I.']
         paths = [ROOT / s for s in sources]
         options = list(libraries)
+        if output==TEST_DLL.name:
+            flags.append('/DBS2_TEST')
         if dll:
             flags.append('/LD')
             # ctypes loads both test DLLs directly. Avoid replacing an

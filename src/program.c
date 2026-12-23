@@ -26,7 +26,21 @@ struct BS2Program {
     BS2Sound sound;
     void *sound_user;
     uint8_t visited[PROGRAM_COVERAGE_SIZE];
+#ifdef BS2_TEST
+    uint8_t omit_pixels[PROGRAM_COVERAGE_SIZE];
+#endif
 };
+
+#ifdef BS2_TEST
+/* Long input tests can omit pixel writes. The mask belongs to this one
+   program and is empty for the normal ARM comparisons. */
+int bs2_test_raster_mask(BS2Program *p,const uint8_t *mask,size_t bytes){
+    if(!p || bytes!=sizeof p->omit_pixels)return -1;
+    if(mask)memcpy(p->omit_pixels,mask,bytes);
+    else memset(p->omit_pixels,0,bytes);
+    return 0;
+}
+#endif
 
 /* Gcx and the C++ allocation routines execute in translated code. Only the
    underlying libc allocation uses this deterministic exact-size free list. */
@@ -194,6 +208,9 @@ int program_service(Machine *m,RuntimePlatform *platform){
     BS2Program *p=platform->program;
     uint32_t *r=m->r,pc=m->pc,a=r[0],b=r[1],n=r[2];
     if(pc<16*PROGRAM_COVERAGE_SIZE)p->visited[pc>>4]|=(uint8_t)(1u<<((pc>>1)&7));
+#ifdef BS2_TEST
+    if(pc<16*PROGRAM_COVERAGE_SIZE && (p->omit_pixels[pc>>4]&(1u<<((pc>>1)&7))))return 1;
+#endif
     switch(pc){
     case 0x776dc:r[0]=allocate(m,p,a);break;
     case 0x7791c:release(m,p,a);break;

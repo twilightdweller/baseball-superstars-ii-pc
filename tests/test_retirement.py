@@ -95,6 +95,35 @@ def mission(play, role, member):
     assert active.contents()[HALL]==member.contents()[HALL]
 
 
+def batting_mission_inputs():
+    select = {150:(240,110),174:(170,213),214:(135,180)}
+    first = {i:xy for i,xy in BAT_MISSION.items() if i<=472}
+    first.update({i:(430,263) for i in (515,584,651,796,865,930,1071,1137,1203,1315,1389)})
+    first.update({i:(318,104) for i in (731,973,1246)})
+    first.update({i:(222,150) for i in (753,991,1028,1272)})
+    second = {**select,252:(180,104),280:(180,104),325:(161,217),410:(214,150),
+              700:(318,104),723:(222,150),
+              **{i:(430,263) for i in (454,499,582,642,808,891)}}
+    return select, first, second
+
+
+def batting_missions(apk, image, play, member):
+    # The registered batter can clear both missions without spending points.
+    # Leave at Retry, then reopen before choosing the next mission.
+    select, first, second = batting_mission_inputs()
+    won, _ = play('Quest for stardom, two hits', 1493, first, '43cce7794a1e9609', member, 'br',
+                  {680:'c32f72d6e4425569',805:'ccde2aa382a434e1',1425:'b062a6610719d3e9'})
+    check_profile(apk, image, won, 500, BAT)
+    play('Mission 2 unlocked and one Mission 1 win', 276, {**select,252:(120,104)},
+         '3105d0b808a6c587', won, 'br', {252:'504cbf74751eecac'}, read_only=True)
+    cleared, _ = play('Loser Magician, beat Cycci', 1028, second, 'a23a6f6c61b16311', won, 'br',
+                      {315:'5196f6968f2091b5',910:'c6007feb2a3ac511'})
+    restored, _ = play('Mission 3 unlocked and one Mission 2 win', 276, {**select,252:(180,104)},
+                       '6fd8eab477554eda', cleared, 'br', {252:'569887e505030470'}, read_only=True)
+    assert restored.contents()[HALL]==member.contents()[HALL]
+    check_profile(apk, image, restored, 1000, BAT)
+
+
 def batter_ending(apk, image, play, eligible):
     taps = {150:(240,110),175:SELECT[BAT],**advance(285,1750),
             1800:(93,238),1828:(433,264),1856:(93,238),1882:(433,264),1906:(433,264),
@@ -135,6 +164,7 @@ def batter(apk, image, play):
     member = register(apk, image, play, BAT, retired)
     race(apk, image, play, member)
     mission(play, BAT, member)
+    batting_missions(apk, image, play, member)
 
 
 def pitcher(apk, image, play):
