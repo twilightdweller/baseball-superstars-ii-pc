@@ -20,7 +20,12 @@ static int meter(IXAudio2SourceVoice *voice){
 }
 static float peak(IXAudio2SourceVoice *voice){
     float channels[2]={0};
+#ifdef __MINGW32__
+    /* MinGW declares CreateAudioVolumeMeter but omits its packed result. */
+    struct __attribute__((packed)) {float *peak,*rms;UINT32 count;} levels={channels,NULL,2};
+#else
     XAUDIO2FX_VOLUMEMETER_LEVELS levels={channels,NULL,2};
+#endif
     if(FAILED(IXAudio2SourceVoice_GetEffectParameters(voice,0,&levels,sizeof levels)))return 0;
     return max(channels[0],channels[1]);
 }

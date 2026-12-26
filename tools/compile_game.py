@@ -238,7 +238,7 @@ def write_translation(output, data, pages, funcs, names):
         # Keep optimization enabled for the inner loops and dispatcher.
         for optimize in (True, False):
             if not optimize:
-                print('#pragma optimize("",off)', file=f)
+                print('#ifdef __clang__\n#pragma clang optimize off\n#else\n#pragma optimize("",off)\n#endif', file=f)
             for owner, cases in sorted(groups.items()):
                 if (owner >> 2 in hot) != optimize:
                     continue
@@ -255,7 +255,7 @@ def write_translation(output, data, pages, funcs, names):
                     last = pc
                     prev = pc + (4 if read16(data, pc) >> 11 == 0x1e else 2)
                 print(f'J({prev}u);default:fault(m,m->pc);}}}}', file=f)
-        print('#pragma optimize("",on)', file=f)
+        print('#ifdef __clang__\n#pragma clang optimize on\n#else\n#pragma optimize("",on)\n#endif', file=f)
         print('void runtime_dispatch(Machine *m){switch(m->pc>>8){', file=f)
         for page, owner in owners.items():
             print(f'case {page}:page_{owner:x}(m);return;', file=f)

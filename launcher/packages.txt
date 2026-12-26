@@ -1,0 +1,5 @@
+python https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip 009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b 11249023
+compiler https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip 3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797 190743735
+python https://files.pythonhosted.org/packages/f1/cc/29c0f5d64ab8eae20f3232da8f8571660aa0ab4b8f1331da5c2f5f9a938e/pillow-11.3.0-cp311-cp311-win_amd64.whl 1a992e86b0dd7aeb1f053cd506508c0999d710a8f07b4c791c63843fc6a807ac 6986055
+python https://files.pythonhosted.org/packages/46/2a/f9697576603dae937727827505a6126a066affb227034e77e6f9068910da/pyelftools-0.33-py3-none-any.whl f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036 201178
+build/audio-tools https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl 02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a 31246824

@@ -1,10 +1,35 @@
 # Baseball Superstars II for Windows
 
-A native 64-bit Windows port of the Android game. The project is in development. Build it locally from your own copy of the supported APK.
+A native 64-bit Windows port built locally from your own copy of the supported Android APK. The project is in development.
 
-**Open `dist\BaseballSuperstarsII.exe` to play.** The game starts at the original main menu. This single executable contains the game code, graphics, menus and audio. You can copy it to an empty folder on another supported Windows PC. The APK, build tools and test files can stay on the build machine.
+## Play using the launcher
 
-## Build on Windows
+Open **BaseballSuperstarsII-Launcher.exe** on 64-bit Windows 10 or 11. If you already have a working game beside the launcher, click **Play**. For a new installation, follow these steps.
+
+1. Drag your APK onto the launcher or click **Browse**. You can also put `baseball-superstars-ii.apk` beside the launcher for automatic selection.
+2. Optionally select **Create a desktop shortcut**. Click **Install and play**.
+3. Leave the launcher open while it prepares the game. Setup checks the APK first, then downloads about 240 MB of build tools. Allow 2 GB of free space. The APK stays on your PC.
+
+The launcher builds a standalone game in `%LOCALAPPDATA%\Programs\BaseballSuperstarsII\BaseballSuperstarsII.exe` and removes its temporary tools. Play offline from the launcher, the shortcut or the installed executable. Nothing else needs to stay beside the game.
+
+The launcher prefers the installed copy over a game beside it. **Game folder** shows which copy it will start. **Open saves** opens the separate profile folder. To install a newer launcher build, open the new launcher, select **Rebuild**, choose the same APK and install again. Close the game before rebuilding. A failed download or build leaves the previous game in place.
+
+The supported APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`.
+
+## Build from source
+
+### Launcher
+
+This repository contains source code. To make the launcher, use 64-bit Python 3.11 with Pillow and the .NET Framework C# compiler on Windows.
+
+```powershell
+python -m pip install "Pillow>=10.1"
+python build_launcher.py
+```
+
+Only `dist\BaseballSuperstarsII-Launcher.exe` is needed for setup. It contains the project source and the tool download manifest. The launcher build works without an APK.
+
+### Direct game build with Visual Studio
 
 Use 64-bit Windows 10 or 11, 64-bit Python 3.11 and Visual Studio 2022 Build Tools. Select **Desktop development with C++**, including the x64 MSVC tools and a Windows SDK.
 
@@ -15,7 +40,7 @@ python -m pip install -r requirements.txt
 python build_windows.py
 ```
 
-If the APK is elsewhere, use `python build_windows.py --apk "C:\Games\BaseballSuperstarsII.apk"` for the build step. The build checks the file before translating it. The supported APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`.
+If the APK is elsewhere, use `python build_windows.py --apk "C:\Games\BaseballSuperstarsII.apk"` for the build step. Open **`dist\BaseballSuperstarsII.exe`** to play this build directly.
 
 The first build compiles the entire translated game. Later builds reuse the compiled object when its inputs and contents match. Close the game before rebuilding. A failed build leaves the previous executable in place.
 
@@ -65,8 +90,9 @@ The Season run starts from a blank profile and earns access to All Stars through
 
 ## Development
 
-`src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
+`launcher/` contains the Windows installer. `src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
 
+- [Checkpoint 48](docs/CHECKPOINT-48.md) covers the standalone launcher and portable Windows build.
 - [Checkpoint 47](docs/CHECKPOINT-47.md) covers a full GBC championship, three series bonuses and a new tournament after restart.
 - [Checkpoint 46](docs/CHECKPOINT-46.md) covers both My League careers, annual test saves and Mission progress.
 - [Checkpoint 45](docs/CHECKPOINT-45.md) covers free Special Items and both My League careers through year one.
