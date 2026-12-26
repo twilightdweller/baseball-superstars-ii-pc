@@ -4,11 +4,13 @@ A native 64-bit Windows port built locally from your own copy of the supported A
 
 ## Play using the launcher
 
-Open **BaseballSuperstarsII-Launcher.exe** on 64-bit Windows 10 or 11. If you already have a working game beside the launcher, click **Play**. For a new installation, follow these steps.
+Download **BaseballSuperstarsII-Launcher.exe** from the [latest release](https://github.com/twilightdweller/baseball-superstars-ii-pc/releases/latest) for 64-bit Windows 10 or 11. The launcher is unsigned, so [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning. To check the download, run `Get-FileHash .\BaseballSuperstarsII-Launcher.exe` in PowerShell from the download folder and compare the hash with the release notes.
+
+Open the launcher. If you already have a working game beside it, click **Play**. For a new installation, follow these steps.
 
 1. Drag your APK onto the launcher or click **Browse**. You can also put `baseball-superstars-ii.apk` beside the launcher for automatic selection.
 2. Optionally select **Create a desktop shortcut**. Click **Install and play**.
-3. Leave the launcher open while it prepares the game. Setup checks the APK first, then downloads about 240 MB of build tools. Allow 2 GB of free space. The APK stays on your PC.
+3. Allow 2 GB of free space and keep the launcher open. Setup and rebuilds need internet access to download about 240 MB of tools. The launcher checks each archive's size and SHA-256 against the [tool manifest](launcher/packages.txt) before extracting it. Your APK stays on your PC.
 
 The launcher builds a standalone game in `%LOCALAPPDATA%\Programs\BaseballSuperstarsII\BaseballSuperstarsII.exe` and removes its temporary tools. Play offline from the launcher, the shortcut or the installed executable. Nothing else needs to stay beside the game.
 
@@ -86,7 +88,16 @@ Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Rep
 | Homerun Race | Ten attempts with a registered My League batter, results and earned points after a restart |
 | Mission | Two batting wins and one pitching win. Both paths reopen with the next mission unlocked and the earned points saved. |
 
-The Season run starts from a blank profile and earns access to All Stars through play. The GBC run reopens at inning breaks and uses regular batting, pitching and substitution controls. The International League title test uses the game's simulator to reach the ninth inning of each round. The My League careers use the free G Points menu twice each. Both players accepted five offers to continue before retiring. A shorter retirement test also covers an earlier ending with prepared statistics. Winning International League by playing every inning remains unverified. Online Match, real-money purchases, online gifts and downloadable events are unavailable.
+The Season run starts from a blank profile and earns access to All Stars through play. The GBC run reopens at inning breaks and uses regular batting, pitching and substitution controls. The International League title test uses the game's simulator to reach the ninth inning of each round. The My League careers use the free G Points menu twice each. Both players accepted five offers to continue before retiring. A shorter retirement test also covers an earlier ending with prepared statistics.
+
+## Known limitations
+
+- Online Match, real-money purchases, online gifts and downloadable events are unavailable.
+- An International League Tournament title with every inning played manually remains unverified.
+
+## Reporting a problem
+
+[Open an issue](https://github.com/twilightdweller/baseball-superstars-ii-pc/issues/new) with your Windows version, release version, steps to reproduce the problem and the exact error message or a screenshot. For setup failures, include the APK's SHA-256 and the step where setup stopped. Keep your APK and saves private.
 
 ## Development
 
@@ -103,4 +114,8 @@ The Season run starts from a blank profile and earns access to All Stars through
 - [Checkpoint 40](docs/CHECKPOINT-40.md) covers Season, My League and GBC.
 - [Checkpoint 39](docs/CHECKPOINT-39.md) covers Exhibition and performance measurements.
 
-Keep the APK and local builds private. The repository provides the code for building the game. The executable includes resources from your copy of the APK.
+## License
+
+You can fork, modify and redistribute this project's original code and documentation under the [MIT License](LICENSE). Keep the copyright and license notices with copies or substantial portions of the project.
+
+The license excludes the original game, its APK, translated game code and extracted assets. Third-party tools retain their own licenses. Keep your APK and locally built game private.
