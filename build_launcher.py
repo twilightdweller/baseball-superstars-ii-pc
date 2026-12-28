@@ -1,6 +1,7 @@
 """Make the standalone Windows launcher without reading a game or APK."""
 from io import BytesIO
 from pathlib import Path
+import hashlib
 import os
 import subprocess
 import zipfile
@@ -42,19 +43,25 @@ def icon():
 
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
+    # Identify the game inputs, independent of ZIP dates or launcher-only UI changes.
+    build_id = hashlib.sha256((ROOT/'launcher/packages.txt').read_bytes())
     with zipfile.ZipFile(WORK/'source.zip', 'w', zipfile.ZIP_DEFLATED) as source:
         for name in SOURCE:
-            source.write(ROOT/name, name)
+            data = (ROOT/name).read_bytes()
+            source.writestr(name, data)
+            build_id.update(name.encode() + b'\0' + hashlib.sha256(data).digest())
     (WORK/'ball.ico').write_bytes(icon())
     (WORK/'BuildInfo.cs').write_text(
-        'static class BuildInfo { public const string Apk = "'+SUPPORTED_APK+'"; }\n',
+        'static class BuildInfo { public const string Apk = "'+SUPPORTED_APK+'"; '
+        'public const string GameBuild = "'+build_id.hexdigest()+'"; }\n',
         encoding='ascii')
     compiler = Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     subprocess.run([compiler, '/nologo', '/warnaserror+', '/optimize+', '/platform:x64',
                     '/target:winexe', '/out:'+NAME, '/win32icon:ball.ico',
                     '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
                     '/resource:source.zip,source', r'/resource:..\..\launcher\packages.txt,packages',
-                    'BuildInfo.cs', r'..\..\launcher\Installer.cs', r'..\..\launcher\Launcher.cs'],
+                    'BuildInfo.cs', r'..\..\launcher\Installer.cs', r'..\..\launcher\Recomp.cs',
+                    r'..\..\launcher\Launcher.cs'],
                    cwd=WORK, check=True)
     target = ROOT/'dist'/NAME
     target.parent.mkdir(exist_ok=True)

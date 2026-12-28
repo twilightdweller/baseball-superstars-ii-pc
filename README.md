@@ -16,7 +16,7 @@ The launcher builds a standalone game in `%LOCALAPPDATA%\Programs\BaseballSupers
 
 The launcher prefers the installed copy over a game beside it. **Game folder** shows which copy it will start. **Open saves** opens the separate profile folder. To install a newer launcher build, open the new launcher, select **Rebuild**, choose the same APK and install again. Close the game before rebuilding. A failed download or build leaves the previous game in place.
 
-The supported APK has SHA-256 `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`.
+The supported APK is 19,303,824 bytes. Its CRC32 is `9c8b715e` and its SHA-256 is `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`.
 
 ## Build from source
 

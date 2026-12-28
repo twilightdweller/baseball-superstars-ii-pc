@@ -12,9 +12,9 @@ internal static class Installer
 {
     internal const string Title = "Baseball Superstars II";
     internal const string Game = "BaseballSuperstarsII.exe";
-    internal static readonly string Local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-    internal static readonly string Target = Path.Combine(Local, "Programs", "BaseballSuperstarsII", Game);
-    internal static readonly string Saves = Path.Combine(Local, "BaseballSuperstarsII");
+    static string Local { get { return Environment.GetEnvironmentVariable("LOCALAPPDATA"); } }
+    internal static string Target { get { return Path.Combine(Local, "Programs", "BaseballSuperstarsII", Game); } }
+    internal static string Saves { get { return Path.Combine(Local, "BaseballSuperstarsII"); } }
 
     internal static string FindGame()
     {
@@ -32,7 +32,7 @@ internal static class Installer
         return Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
     }
 
-    static string Hash(string path)
+    internal static string Hash(string path)
     {
         using (var sha = SHA256.Create())
         using (var file = File.OpenRead(path))
@@ -136,39 +136,57 @@ internal static class Installer
         }
     }
 
+    internal static string ApkProblem(string apk)
+    {
+        if (!File.Exists(apk)) return "The APK is missing. Choose your copy again.";
+        if (Hash(apk) != BuildInfo.Apk)
+            return "Unsupported APK. Choose the original matching version (SHA-256 " + BuildInfo.Apk + ").";
+        return null;
+    }
+
+    internal static void CheckSpace(string root)
+    {
+        if (new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace < 2000000000L)
+            throw new IOException("Free at least 2 GB on the installation drive and try again.");
+    }
+
+    internal static string BuildGame(string apk, string work, Action<int,string> report, CancellationToken cancel)
+    {
+        File.Copy(apk, Path.Combine(work, "input.apk"));
+        GetTools(work, report, cancel);
+        cancel.ThrowIfCancellationRequested();
+        report(52, "Preparing the local build");
+        Build(work, report);
+        cancel.ThrowIfCancellationRequested();
+        report(98, "Installing the game");
+        return Path.Combine(work, "build", "game", Game);
+    }
+
+    internal static void Publish(string made, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(target));
+        try
+        {
+            if (File.Exists(target)) File.Replace(made, target, null);
+            else File.Move(made, target);
+        }
+        catch (IOException e)
+        {
+            throw new IOException("Close the running game and try again. " + e.Message, e);
+        }
+    }
+
     internal static void Install(string apk, Action<int,string> report, CancellationToken cancel)
     {
         report(1, "Checking your APK");
-        if (!File.Exists(apk)) throw new FileNotFoundException("Select a local APK to continue.");
-        if (Hash(apk) != BuildInfo.Apk)
-            throw new InvalidDataException("Unsupported APK. Choose the original matching version.\r\nSHA-256  " + BuildInfo.Apk);
-        if (new DriveInfo(Path.GetPathRoot(Local)).AvailableFreeSpace < 2000000000L)
-            throw new IOException("Free at least 2 GB on your Windows drive and try again.");
-        // Only this new directory is disposable. Saves live outside both paths.
+        string error = ApkProblem(apk);
+        if (error != null) throw new InvalidDataException(error);
+        CheckSpace(Local);
         string work = Path.Combine(Local, "BS2-" + Guid.NewGuid().ToString("N").Substring(0, 16));
         Directory.CreateDirectory(work);
         try
         {
-            File.Copy(apk, Path.Combine(work, "input.apk"));
-            GetTools(work, report, cancel);
-            cancel.ThrowIfCancellationRequested();
-            report(52, "Preparing the local build");
-            Build(work, report);
-            cancel.ThrowIfCancellationRequested();
-            report(98, "Installing the game");
-            string made = Path.Combine(work, "build", "game", Game);
-            Directory.CreateDirectory(Path.GetDirectoryName(Target));
-            try
-            {
-                if (File.Exists(Target))
-                    File.Replace(made, Target, null);
-                else
-                    File.Move(made, Target);
-            }
-            catch (IOException e)
-            {
-                throw new IOException("Close the running game and try again. " + e.Message, e);
-            }
+            Publish(BuildGame(apk, work, report, cancel), Target);
         }
         finally
         {

@@ -15,6 +15,10 @@ internal sealed class Launcher : Form
     [STAThread]
     static int Main(string[] args)
     {
+        if (Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1" ||
+            Array.IndexOf(args, "--prepare") >= 0 || Array.IndexOf(args, "--play") >= 0)
+            return Recomp.Run(args);
+
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
