@@ -4,9 +4,9 @@ A native 64-bit Windows port built locally from your own copy of the supported A
 
 ## Play using the launcher
 
-Download **BaseballSuperstarsII-Launcher.exe** from the [latest release](https://github.com/twilightdweller/baseball-superstars-ii-pc/releases/latest) for 64-bit Windows 10 or 11. The launcher is unsigned, so [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning. To check the download, run `Get-FileHash .\BaseballSuperstarsII-Launcher.exe` in PowerShell from the download folder and compare the hash with the release notes.
+Download the **Windows-x64.zip** from the [latest release](https://github.com/twilightdweller/baseball-superstars-ii-pc/releases/latest) for 64-bit Windows 10 or 11. Compare the ZIP's SHA-256 with the release notes using `Get-FileHash .\BaseballSuperstarsII-*-Windows-x64.zip` in PowerShell. Extract the ZIP and open **BaseballSuperstarsII-Launcher.exe**. The launcher is unsigned, so [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning.
 
-Open the launcher. If you already have a working game beside it, click **Play**. For a new installation, follow these steps.
+If the launcher finds your existing game, click **Play**. For a new installation, follow these steps.
 
 1. Drag your APK onto the launcher or click **Browse**. You can also put `baseball-superstars-ii.apk` beside the launcher for automatic selection.
 2. Optionally select **Create a desktop shortcut**. Click **Install and play**.
@@ -17,6 +17,14 @@ The launcher builds a standalone game in `%LOCALAPPDATA%\Programs\BaseballSupers
 The launcher prefers the installed copy over a game beside it. **Game folder** shows which copy it will start. **Open saves** opens the separate profile folder. To install a newer launcher build, open the new launcher, select **Rebuild**, choose the same APK and install again. Close the game before rebuilding. A failed download or build leaves the previous game in place.
 
 The supported APK is 19,303,824 bytes. Its CRC32 is `9c8b715e` and its SHA-256 is `8c5072f3d249752846c176d95e6dea400a0e65a6d9fa511b6dcf9e3ed545a2b4`.
+
+### Using RecompLauncher
+
+To use the ZIP as a local build in [RecompLauncher](https://recomplauncher.com), extract it to a writable folder. In **Settings > Developers**, enable **Developer tools**, choose **Add a build** and select the folder containing `recomplauncher.json`.
+
+Choose **Set Up**, select your APK and enable **Download temporary build tools**. Allow 2 GB free for the build. **Play** then opens the game directly. You can start muted or toggle sound with **M**.
+
+RecompLauncher keeps the game and a private copy of the APK for rebuilds in `recompdata\game`. **Open Saves Folder** opens `recompdata\saves`. Standalone saves stay separate. To bring them over, close both games, back up your saves and copy the existing `profile-0.dat` and `profile-1.dat` files from `%LOCALAPPDATA%\BaseballSuperstarsII` into the empty saves folder before playing. Keep `recompdata` private.
 
 ## Build from source
 
@@ -29,7 +37,7 @@ python -m pip install "Pillow>=10.1"
 python build_launcher.py
 ```
 
-Only `dist\BaseballSuperstarsII-Launcher.exe` is needed for setup. It contains the project source and the tool download manifest. The launcher build works without an APK.
+This produces `dist\BaseballSuperstarsII-Launcher.exe`, a Windows release ZIP and its SHA-256 checksum. The ZIP contains the launcher, `recomplauncher.json` and the license. The standalone launcher works on its own. Building the launcher requires no APK.
 
 ### Direct game build with Visual Studio
 
@@ -75,7 +83,7 @@ In My League, a dismissal can come with an offer to continue for **10,000 G Poin
 
 If My League offers Hall of Fame registration at retirement, it costs **30,000 G Points**. The ending bonus counts toward the fee. If you need more points, select **Yes** to go to the store, choose an amount, then click the stadium scene to return to the registration prompt. After registering, dismiss the unlock notice and let the game return to the menu before closing it. The registered player can enter Mission Mode. Registered batters can also enter Homerun Race.
 
-Windows stores progress separately in `%LOCALAPPDATA%\BaseballSuperstarsII`. Replacing the executable keeps your saves. To back up progress or move it to another PC, close the game and copy both `profile-0.dat` and `profile-1.dat` if present. They are two generations of one profile. Only one running game can use a profile at a time.
+Standalone installations store progress in `%LOCALAPPDATA%\BaseballSuperstarsII`. RecompLauncher uses `recompdata\saves`. Replacing the executable keeps your saves. To back up progress or move it to another PC, close the game and copy both `profile-0.dat` and `profile-1.dat` if present. They are two generations of one profile. Only one running game can use a profile at a time.
 
 ## Current playability
 
@@ -103,6 +111,7 @@ The Season run starts from a blank profile and earns access to All Stars through
 
 `launcher/` contains the Windows installer. `src/` contains the Windows host and runtime. `tools/` translates the ARM game and packages resources. `tests/` compares the Windows implementation with the supplied ARM library.
 
+- [Checkpoint 49](docs/CHECKPOINT-49.md) covers RecompLauncher setup, direct play and the Windows release ZIP.
 - [Checkpoint 48](docs/CHECKPOINT-48.md) covers the standalone launcher and portable Windows build.
 - [Checkpoint 47](docs/CHECKPOINT-47.md) covers a full GBC championship, three series bonuses and a new tournament after restart.
 - [Checkpoint 46](docs/CHECKPOINT-46.md) covers both My League careers, annual test saves and Mission progress.

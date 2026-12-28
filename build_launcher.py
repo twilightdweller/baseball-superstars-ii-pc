@@ -1,4 +1,4 @@
-"""Make the standalone Windows launcher without reading a game or APK."""
+"""Build the Windows launcher and its portable release ZIP without an APK."""
 from io import BytesIO
 from pathlib import Path
 import hashlib
@@ -12,6 +12,7 @@ from build_windows import ROOT, SUPPORTED_APK
 
 WORK = ROOT / 'build/launcher'
 NAME = 'BaseballSuperstarsII-Launcher.exe'
+RELEASE = 'BaseballSuperstarsII-v0.2.0-Windows-x64.zip'
 # Explicit inputs only. Never include the local build tree, APK or saves.
 SOURCE = (
     'build_windows.py', 'tools/portable_build.py', 'tools/compile_game.py',
@@ -67,6 +68,16 @@ def main():
     target.parent.mkdir(exist_ok=True)
     (WORK/NAME).replace(target)
     print(f'Launcher ready at {target}')
+    archive = target.with_name(RELEASE)
+    # Never collect the whole output folder. It may contain a locally built game.
+    with zipfile.ZipFile(WORK/RELEASE, 'w', zipfile.ZIP_DEFLATED) as package:
+        package.write(target, NAME)
+        for name in ('recomplauncher.json', 'LICENSE'):
+            package.write(ROOT/name, name)
+    (WORK/RELEASE).replace(archive)
+    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+    archive.with_suffix('.zip.sha256').write_bytes(f'{checksum}  {RELEASE}\n'.encode('ascii'))
+    print(f'Release ready at {archive}')
 
 
 if __name__ == '__main__':
