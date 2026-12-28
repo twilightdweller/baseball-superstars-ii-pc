@@ -1,5 +1,7 @@
 # Baseball Superstars II for Windows
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native 64-bit Windows port built locally from your own copy of the supported Android APK. The project is in development.
 
 ## Play using the launcher
