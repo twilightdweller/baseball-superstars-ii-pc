@@ -1,0 +1,57 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Baseball Superstars II",
+  "repo": "twilightdweller/baseball-superstars-ii-pc",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your original Baseball Superstars II Android APK (.apk)",
+      "formats": [{ "type": "file", "extensions": ["apk"] }],
+      "dumps": [{ "name": "Baseball Superstars II APK", "size": 19303824, "crc32": "9c8b715e" }]
+    }
+  ],
+  "prepare": {
+    "program": ["BaseballSuperstarsII-Launcher.exe"],
+    "args": ["--prepare", "--game={input:game}", "--data", "{data}"],
+    "label": "Build the Windows game from your APK",
+    "options": [
+      {
+        "id": "build_tools",
+        "label": "Download temporary build tools",
+        "note": "Downloads about 240 MB when a build is needed. A local copy of your APK is kept for updates.",
+        "args": ["--download-tools"],
+        "required": true,
+        "default": false
+      }
+    ],
+    "done": ["{data}/game/BaseballSuperstarsII.exe", "{data}/game/build.stamp"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["BaseballSuperstarsII-Launcher.exe"],
+    "args": ["--play", "--data", "{data}"],
+    "opens": "game"
+  },
+  "settings": [
+    {
+      "id": "sound",
+      "label": "Sound at startup",
+      "in": "args",
+      "help": "Press M in the game to toggle sound.",
+      "choices": [{ "label": "On", "args": [] }, { "label": "Muted", "args": ["--mute"] }]
+    }
+  ],
+  "saves": ["{data}/saves/profile-0.dat", "{data}/saves/profile-1.dat"],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "saves": [{ "path": "{data}/saves" }]
+  },
+  "actions": [{ "id": "saves", "label": "Open Saves Folder", "open": "saves" }],
+  "system": {
+    "windows": { "version": "10" },
+    "minimum": { "os": "64-bit Windows 10 or 11", "storage": "2 GB of free space" },
+    "notes": "Setup and rebuilds need internet access to download about 240 MB of tools."
+  }
+}
